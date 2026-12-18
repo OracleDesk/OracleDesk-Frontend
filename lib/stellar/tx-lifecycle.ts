@@ -10,6 +10,7 @@ import {
 } from "./errors";
 import { integrityMonitor } from "./integrity-monitor";
 import type { TransactionDeadline } from "./deadline";
+import { assertHardCap, MAX_SANE_FEE_STROOPS } from "./fee-policy";
 
 const SUPERSEDED_MESSAGE = "This signature was replaced by a newer request and was not submitted.";
 
@@ -86,6 +87,7 @@ export class TxLifecycle<T> {
   private readonly pollIntervalMs: number;
   private readonly maxPollMs: number;
   private readonly onHash?: (hash: string) => void;
+  private readonly feeHardCapStroops: bigint;
 
   constructor(opts: {
     /** A server, or a getter so each run uses the pool's (pinned) endpoint. */

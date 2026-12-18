@@ -9,6 +9,7 @@ import type { WalletKitAdapter } from "./wallet-kit-adapter";
 import type { SyncMessage } from "@/lib/api/cross-tab-sync";
 import { UserFacingError } from "./errors";
 import { isKitUnsupported, modulesSupporting, recordOutcome } from "./wallet-capabilities";
+import { verifySignedEnvelope, type SignedEnvelopeReport } from "./signed-envelope";
 
 export interface WalletInterpreterDeps {
   /** Re-probes the wallet and returns a validator for a late signature. */
@@ -33,6 +34,8 @@ export interface WalletInterpreterDeps {
   describe: (err: unknown) => { kind: string; message: string };
   /** Tells other tabs that this tab's wallet disconnected. */
   broadcastDisconnect: () => void;
+  /** Optional allowance for wallets that only raise the top-level fee. */
+  feeChangeAllowance?: () => { maxIncrease: bigint } | undefined;
 }
 
 export class WalletInterpreter {
@@ -46,10 +49,13 @@ export class WalletInterpreter {
   private generation = 0;
   private unsubscribeKit: Array<() => void> = [];
   private activeSignInAbort: AbortController | null = null;
+  private readonly lastSignReports = new Map<string, SignedEnvelopeReport>();
 
   constructor(private readonly deps: WalletInterpreterDeps) {}
 
   getState = (): WalletState => this.state;
+
+  getSignReport = (hash: string): SignedEnvelopeReport | undefined => this.lastSignReports.get(hash.toLowerCase());
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -183,6 +189,15 @@ export class WalletInterpreter {
     const validateAfter = await this.deps.beforeSign?.(opts.address);
     validate?.(); validateAfter?.();
     assertAccount();
+    if (result.signerAddress && result.signerAddress !== opts.address) {
+      throw new SignedEnvelopeError("ENVELOPE_FOREIGN_SIGNER", "The wallet signed with a different account than the one you connected.");
+    }
+    const report = verifySignedEnvelope(xdr, result.signedTxXdr, {
+      networkPassphrase: opts.networkPassphrase,
+      signer: opts.address,
+      allowFeeChange: this.deps.feeChangeAllowance?.(),
+    });
+    this.lastSignReports.set(report.hash, report);
     return result;
   };
 

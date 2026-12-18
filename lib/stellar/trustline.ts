@@ -1,7 +1,6 @@
 import {
   Keypair,
   Asset,
-  BASE_FEE,
   Operation,
   TransactionBuilder,
   xdr,
@@ -10,6 +9,8 @@ import { rpcServer, token } from "./clients";
 import { CONTRACTS, NETWORK_PASSPHRASE } from "./config";
 import type { Signer } from "./clients";
 import { describeError, UserFacingError } from "./errors";
+import { chooseInclusionFee } from "./inclusion-fee";
+import { loadSettings } from "@/lib/settings/settings";
 
 export type TrustlineState =
   | { kind: "native" }
@@ -102,10 +103,14 @@ export async function reserveCheck(
 
 export async function buildChangeTrustXdr(address: string, asset: Asset): Promise<string> {
   const [account, feeStats] = await Promise.all([rpcServer().getAccount(address), rpcServer().getFeeStats()]);
-  const recommended = BigInt(feeStats.inclusionFee.p70 || BASE_FEE);
-  const fee = recommended > 10_000n ? 10_000n : recommended > BigInt(BASE_FEE) ? recommended : BigInt(BASE_FEE);
+  const preferences = loadSettings(address).fees;
+  const choice = chooseInclusionFee(feeStats, {
+    kind: "classic",
+    tier: preferences.tier,
+    capStroops: BigInt(preferences.maxInclusionFeeStroops),
+  });
   return new TransactionBuilder(account, {
-    fee: fee.toString(),
+    fee: choice.feeStroops.toString(),
     networkPassphrase: NETWORK_PASSPHRASE,
   })
     .addOperation(Operation.changeTrust({ asset }))
