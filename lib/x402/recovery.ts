@@ -37,6 +37,7 @@ export interface JournalEntry {
   paymentHeader: string;
   nonce?: string;
   expirationLedger?: number;
+  signedAtLedger?: number;
   state: JournalState;
   attempts: number;
   lastError?: string;
@@ -101,7 +102,7 @@ export interface PaymentJournal {
 // ─── IndexedDB journal ──────────────────────────────────────────────────────
 
 const DB_NAME = "oracledesk-x402";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE = "payments";
 const CLAIMS_STORE = "claims";
 const BY_TRACE = "byTrace";
@@ -503,7 +504,28 @@ export type SettlementCheck =
   | { status: "settled"; txHash: string }
   /** `final`: the expiration ledger has passed, so the payload can never settle now. */
   | { status: "not-settled"; final: boolean }
+  | { status: "out-of-retention"; oldestLedger: number }
   | { status: "unknown"; reason: string };
+
+export const SIGN_LEDGER_MARGIN = 2;
+
+export function settlementWindow(
+  entry: Pick<JournalEntry, "signedAtLedger" | "expirationLedger" | "requirement">,
+): { startLedger: number; endLedger: number; source: "signed-ledger" | "conservative" } {
+  const endLedger = entry.expirationLedger! + 1;
+  if (entry.signedAtLedger !== undefined && entry.signedAtLedger < entry.expirationLedger!) {
+    return {
+      startLedger: Math.max(1, entry.signedAtLedger - SIGN_LEDGER_MARGIN),
+      endLedger,
+      source: "signed-ledger",
+    };
+  }
+  return {
+    startLedger: Math.max(1, entry.expirationLedger! - entry.requirement.maxTimeoutSeconds - 1),
+    endLedger,
+    source: "conservative",
+  };
+}
 
 export interface TransferQuery {
   asset: string;
@@ -518,7 +540,7 @@ export interface TransferQuery {
 export interface SettlementChain {
   latestLedger(): Promise<number>;
   /** SEP-41 `transfer` events from → to on `asset`; `complete` false when retention or paging cut the window short. */
-  transfers(query: TransferQuery): Promise<{ transfers: { txHash: string; amount: bigint }[]; complete: boolean }>;
+  transfers(query: TransferQuery): Promise<{ transfers: { txHash: string; amount: bigint }[]; complete: boolean; oldestLedger?: number }>;
   /** A transaction's status and its address auth signatures. */
   transaction(txHash: string): Promise<{ status: "SUCCESS" | "FAILED" | "NOT_FOUND"; signatures: AuthSignature[] }>;
 }
@@ -544,15 +566,13 @@ export async function checkSettlement(entry: JournalEntry, chain: SettlementChai
       return { status: "unknown", reason: "The payment's nonce or expiration ledger wasn't recorded." };
     }
 
-    // The scheme sets expiration = signing ledger + ceil(maxTimeoutSeconds / ledgerSeconds),
-    // so with ledgers of at least one second the payment can't predate this window.
-    const startLedger = Math.max(1, entry.expirationLedger - entry.requirement.maxTimeoutSeconds - 1);
-    const { transfers, complete } = await chain.transfers({
+    const { startLedger, endLedger } = settlementWindow(entry);
+    const { transfers, complete, oldestLedger } = await chain.transfers({
       asset: entry.requirement.asset,
       from: entry.wallet,
       to: entry.requirement.payTo,
       startLedger,
-      endLedger: entry.expirationLedger + 1,
+      endLedger,
     });
     const amount = BigInt(entry.amountRaw);
     for (const transfer of transfers) {
@@ -560,7 +580,12 @@ export async function checkSettlement(entry: JournalEntry, chain: SettlementChai
       const tx = await chain.transaction(transfer.txHash);
       if (tx.status === "SUCCESS" && ownedBy(tx.signatures)) return { status: "settled", txHash: transfer.txHash };
     }
-    if (!complete) return { status: "unknown", reason: "The RPC no longer has every event for the payment's ledger window." };
+    if (!complete) {
+      if (oldestLedger !== undefined && startLedger < oldestLedger) {
+        return { status: "out-of-retention", oldestLedger };
+      }
+      return { status: "unknown", reason: "The RPC no longer has every event for the payment's ledger window." };
+    }
     return { status: "not-settled", final: (await chain.latestLedger()) > entry.expirationLedger };
   } catch (error) {
     return { status: "unknown", reason: error instanceof Error ? error.message : "Couldn't read the chain" };
@@ -600,7 +625,7 @@ export function rpcSettlementChain(server: SettlementServer, networkPassphrase: 
         const amount = transferAmount(event.value);
         return amount === null ? [] : [{ txHash: event.txHash, amount }];
       });
-      return { transfers, complete: !read.partial && read.window.oldestLedger <= startLedger };
+      return { transfers, complete: !read.partial && read.window.oldestLedger <= startLedger, oldestLedger: read.window.oldestLedger };
     },
     async transaction(txHash) {
       const tx = await server.getTransaction(txHash);

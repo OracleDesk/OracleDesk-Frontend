@@ -239,6 +239,8 @@ export interface UnlockOptions {
   evaluate: PolicyEvaluator;
   /** Allows a new payment when the journal holds a payment that expired unsettled. */
   payAgainIfExpired?: boolean;
+  /** Allows a new payment when the earlier payment's ledger window aged out of RPC retention. */
+  payAgainIfUnprovable?: boolean;
   /** Resend the stored header of a settled-but-undelivered payment. */
   retryDelivery?: boolean;
   /** Checked before signing only: a signed payment is always delivered or journaled. */
@@ -316,6 +318,13 @@ export async function unlockTrace(opts: UnlockOptions, deps: UnlockDeps): Promis
     if (settlement.status === "not-settled" && settlement.final) {
       return { status: "expired", entry: await journal.update(entry.id, { state: "expired", lastError: why }) };
     }
+    if (settlement.status === "out-of-retention") {
+      if (opts.payAgainIfUnprovable) {
+        return { status: "expired", entry: await journal.update(entry.id, { state: "expired", lastError: why }) };
+      }
+      const error = `${why} (RPC retention starts at ledger ${settlement.oldestLedger})`;
+      return { status: "retryable", entry: await journal.update(entry.id, { state: "failed-retryable", lastError: error }), error };
+    }
     const error = settlement.status === "unknown" ? `${why} (${settlement.reason})` : `${why}; the payment can still settle until ledger ${entry.expirationLedger}`;
     return { status: "retryable", entry: await journal.update(entry.id, { state: "failed-retryable", lastError: error }), error };
   };
@@ -362,7 +371,7 @@ export async function unlockTrace(opts: UnlockOptions, deps: UnlockDeps): Promis
       const expired = open.expirationLedger !== undefined && (await deps.chain.latestLedger()) > open.expirationLedger;
       if (!expired) return redeliver(open);
       const resolved = await resolveOnChain(open, "The saved payment expired before it was delivered");
-      if (resolved.status !== "expired" || !opts.payAgainIfExpired) return resolved;
+      if (resolved.status !== "expired" || (!opts.payAgainIfExpired && !opts.payAgainIfUnprovable)) return resolved;
     }
 
     const first = await requestRequirements(opts.onChainTraceId, deps.transport);
@@ -374,7 +383,15 @@ export async function unlockTrace(opts: UnlockOptions, deps: UnlockDeps): Promis
 
     opts.signal?.throwIfAborted();
     if (lockCtx?.lost?.aborted) throw new TraceLockLostError();
+    const rawSignedAtLedger = await deps.chain.latestLedger().catch(() => undefined);
     const paymentHeader = await deps.sign(first.paymentRequired, requirement);
+    const inspected = inspectPaymentHeader(paymentHeader, opts.wallet);
+    const signedAtLedger =
+      rawSignedAtLedger !== undefined &&
+      inspected.expirationLedger !== undefined &&
+      inspected.expirationLedger > rawSignedAtLedger
+        ? rawSignedAtLedger
+        : undefined;
     const now = Date.now();
     const entry: JournalEntry = {
       id: crypto.randomUUID(),
@@ -385,7 +402,8 @@ export async function unlockTrace(opts: UnlockOptions, deps: UnlockDeps): Promis
       requirement,
       amountRaw: requirement.amount,
       paymentHeader,
-      ...inspectPaymentHeader(paymentHeader, opts.wallet),
+      ...inspected,
+      ...(signedAtLedger !== undefined ? { signedAtLedger } : {}),
       state: "signed",
       attempts: 0,
       createdAt: now,
