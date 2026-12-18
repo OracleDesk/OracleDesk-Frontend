@@ -8,7 +8,7 @@ export interface WalletKitAdapter {
   authModal(): Promise<{ address: string }>;
   getAddress(): Promise<{ address: string }>;
   getNetwork(): Promise<{ networkPassphrase: string }>;
-  signTransaction(xdr: string, opts: { networkPassphrase: string; address: string }): Promise<{ signedTxXdr: string }>;
+  signTransaction(xdr: string, opts: { networkPassphrase: string; address: string }): Promise<{ signedTxXdr: string; signerAddress?: string }>;
   /** Signs a Soroban auth-entry preimage (base64 HashIdPreimage XDR); returns the base64 signature. */
   signAuthEntry?(authEntry: string, opts: { networkPassphrase: string; address: string }): Promise<{ signedAuthEntry: string; signerAddress?: string }>;
   disconnect(): Promise<void>;

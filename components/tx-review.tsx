@@ -167,6 +167,17 @@ export function TxReview({ model, changedFrom, confirming = false, effects, effe
             </dl>
           </section>
 
+          {model.authorizations && model.authorizations.length > 0 && (
+            <section aria-labelledby="tx-review-authorizes">
+              <h3 id="tx-review-authorizes" className="mb-3 font-label-caps text-label-caps text-on-surface">Authorizes</h3>
+              <ul className="list-disc ps-5 space-y-1 text-sm">
+                {model.authorizations.map((description, index) => (
+                  <li key={index} className="break-all font-data-mono text-xs">{description}</li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           <section aria-labelledby="tx-review-effects">
             <h3 id="tx-review-effects" className="mb-3 font-label-caps text-label-caps text-on-surface">What changes</h3>
             {effectViolation && (
@@ -230,6 +241,19 @@ export function TxReview({ model, changedFrom, confirming = false, effects, effe
               <Row label={<Term id="source-account">Source account</Term>} value={model.source} changed={changed(changedFrom?.source, model.source)} />
               <Row label={<Term id="sequence-number">Sequence</Term>} value={model.sequence} changed={changed(changedFrom?.sequence, model.sequence)} />
               <Row label={<Term id="xlm">Fee</Term>} value={model.fee} changed={changed(changedFrom?.fee, model.fee)} />
+              {model.inclusionFee && (
+                <>
+                  <Row
+                    label={<Term id="priority-fee">Priority fee</Term>}
+                    value={`${(Number(model.inclusionFee.feeStroops) / 10_000_000).toFixed(6)} XLM (${model.inclusionFee.tier}, ${model.inclusionFee.percentile}, ${model.inclusionFee.source})`}
+                  />
+                  {model.inclusionFee.capped && (
+                    <p className="text-xs text-on-surface-variant">
+                      The network is busy. Your fee cap may delay this transaction.
+                    </p>
+                  )}
+                </>
+              )}
               <Row label={<Term id="time-bounds">Valid from</Term>} value={formatBound(model.validFrom)} changed={changed(changedFrom?.validFrom, model.validFrom)} />
               <Row label={<Term id="time-bounds">Valid until</Term>} value={formatBound(model.validUntil)} changed={changed(changedFrom?.validUntil, model.validUntil)} />
             </dl>

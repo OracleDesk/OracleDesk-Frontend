@@ -250,6 +250,15 @@ function describeSdkClass(err: unknown): DescribedError | null {
 /** Turns anything thrown by the SDK, a binding or a wallet into a message for the user. */
 export function describeError(err: unknown, ctxOrContract: ContractName | ErrorContext = "marketCore"): DescribedError {
   if (err instanceof UserFacingError) return err.described;
+  if (errorName(err) === "SignedEnvelopeError") {
+    const code = (err as { code?: string }).code;
+    return {
+      kind: "bad-auth",
+      errorCode: "kind.bad-auth",
+      code,
+      message: err instanceof Error ? err.message : "The wallet returned a transaction you did not review.",
+    };
+  }
   const ctx: ErrorContext = typeof ctxOrContract === "string" ? { contract: ctxOrContract } : ctxOrContract;
   const contract: ContractName = ctx.contract ?? "marketCore";
   const text = [textOf(err), ctx.simulation?.error ?? ""].filter(Boolean).join(" ").trim();

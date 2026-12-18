@@ -51,6 +51,31 @@ export const TIMING_LIMITS = {
   extended: { txTimeoutS: 300, warnAtS: 20 },
 } as const;
 
+export type FeeTier = "economy" | "standard" | "priority";
+
+export interface FeeSettings {
+  tier: FeeTier;
+  maxInclusionFeeStroops: number;
+}
+
+export const FEE_CAP_LIMITS = { min: 100, max: 1_000_000 } as const;
+export const DEFAULT_FEE_SETTINGS: FeeSettings = { tier: "standard", maxInclusionFeeStroops: 100_000 };
+
+function normalizeFees(raw: unknown): FeeSettings {
+  const source = (raw && typeof raw === "object" ? raw : {}) as Partial<FeeSettings>;
+  const tier = source.tier === "economy" || source.tier === "standard" || source.tier === "priority"
+    ? source.tier
+    : DEFAULT_FEE_SETTINGS.tier;
+  const cap = source.maxInclusionFeeStroops;
+  return {
+    tier,
+    maxInclusionFeeStroops:
+      typeof cap === "number" && Number.isInteger(cap) && cap >= FEE_CAP_LIMITS.min && cap <= FEE_CAP_LIMITS.max
+        ? cap
+        : DEFAULT_FEE_SETTINGS.maxInclusionFeeStroops,
+  };
+}
+
 export interface TradingSettings {
   /** Slippage tolerance in basis points (integer). */
   slippageBps: number;
@@ -58,6 +83,7 @@ export interface TradingSettings {
   /** Storage TTL warning thresholds in days (e.g. [30, 7]). */
   ttlThresholdsDays: number[];
   timing: TimingSettings;
+  fees: FeeSettings;
 }
 
 export const DEFAULT_SETTINGS: TradingSettings = {
@@ -65,6 +91,7 @@ export const DEFAULT_SETTINGS: TradingSettings = {
   notifications: { execution: true, news: true, shifts: false },
   ttlThresholdsDays: [30, 7],
   timing: { mode: "standard", pauseAutoUpdates: false },
+  fees: { ...DEFAULT_FEE_SETTINGS },
 };
 
 /** A fresh copy of the defaults, so callers can never mutate the shared object. */
@@ -74,6 +101,7 @@ export function defaultSettings(): TradingSettings {
     notifications: { ...DEFAULT_SETTINGS.notifications },
     ttlThresholdsDays: [...DEFAULT_SETTINGS.ttlThresholdsDays],
     timing: { ...DEFAULT_SETTINGS.timing },
+    fees: { ...DEFAULT_SETTINGS.fees },
   };
 }
 
@@ -121,6 +149,7 @@ export function normalizeSettings(raw: unknown): TradingSettings {
       : DEFAULT_SLIPPAGE_BPS,
     notifications: normalizeNotifications(source.notifications),
     timing: normalizeTiming(source.timing),
+    fees: normalizeFees(source.fees),
     ttlThresholdsDays:
       Array.isArray(source.ttlThresholdsDays) &&
       source.ttlThresholdsDays.length > 0 &&

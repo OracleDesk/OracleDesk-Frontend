@@ -45,7 +45,11 @@ import type { Config } from "@/lib/stellar/generated/market-core";
 import { Stamped, reconcileRead } from "@/lib/stellar/optimistic";
 import type { Preflight, PreflightFailure, PreflightInput } from "@/lib/stellar/preflight";
 import { preflightBuy, preflightRedeem } from "@/lib/stellar/preflight";
-import { assertIntentMatches, describeAssembled, type ReviewModel } from "@/lib/stellar/tx-decode";
+import { assertIntentMatches, describeAssembled, describeInvocationNode, type ReviewModel } from "@/lib/stellar/tx-decode";
+import { writeMethodOptions, multisigWriteMethodOptions, type InclusionFeeChoice } from "@/lib/stellar/inclusion-fee";
+import { enforceFeePolicy, assertHardCap, MAX_SANE_FEE_STROOPS, type FeeAssessment, type FeeKind } from "@/lib/stellar/fee-policy";
+import { checkAuthorization } from "@/lib/stellar/authorization";
+
 import { decodeStateChanges, assertEffectsMatchIntent, type Effect } from "@/lib/stellar/state-changes";
 import { assertSigningDeadline, deadlineFor, timeoutForTiming, type TransactionDeadline } from "@/lib/stellar/deadline";
 import { loadSettings, type TimingMode } from "@/lib/settings/settings";
@@ -604,6 +608,7 @@ export interface PreparedBuy {
   quote: bigint;
   minSharesOut: bigint;
   preparedAt: number;
+  inclusionFee?: InclusionFeeChoice;
 }
 
 /** Pre-builds and simulates a buy transaction to preview fees and min shares. */
@@ -640,13 +645,14 @@ export function usePrepareBuy(params: {
         publicKey: holder!,
         signTransaction: async (xdr) => ({ signedTxXdr: xdr }),
       };
+      const { options, choice } = await writeMethodOptions(holder, undefined);
       const tx = await marketCore(dummySigner).buy({
         trader: holder!,
         market_id: id,
         outcome: Outcomes[outcome],
         collateral_in: collateralIn!,
         min_shares_out: minSharesOut,
-      });
+      }, options);
       const fees = feeBreakdown(tx);
       return {
         tx,
@@ -654,6 +660,7 @@ export function usePrepareBuy(params: {
         quote,
         minSharesOut,
         preparedAt: Date.now(),
+        inclusionFee: choice,
       };
     },
     staleTime: 5_000,
@@ -665,6 +672,7 @@ export interface PreparedUsdcTransfer {
   fees: FeeBreakdown;
   amount: bigint;
   preparedAt: number;
+  inclusionFee?: InclusionFeeChoice;
 }
 
 /** Pre-builds and simulates a SAC transfer to preview network fees. */
@@ -688,13 +696,15 @@ export function usePrepareUsdcTransfer(params: {
         publicKey: holder!,
         signTransaction: async (xdr) => ({ signedTxXdr: xdr }),
       };
-      const tx = await token.transfer({ from: holder!, to: to!, amount: amount! }, dummySigner);
+      const { options, choice } = await writeMethodOptions(holder, undefined);
+      const tx = await token.transfer({ from: holder!, to: to!, amount: amount! }, dummySigner, undefined, options);
       const fees = feeBreakdown(tx);
       return {
         tx,
         fees,
         amount: amount!,
         preparedAt: Date.now(),
+        inclusionFee: choice,
       };
     },
     staleTime: 5_000,
@@ -828,6 +838,8 @@ export interface PreparedWrite {
   quote?: bigint;
   deadline?: TransactionDeadline;
   effects?: Effect[];
+  inclusionFee?: InclusionFeeChoice;
+  feeAssessment?: FeeAssessment;
 }
 
 export type PreparedWriteReview = (
@@ -858,6 +870,7 @@ export async function prepareBuy(
 
   if (!v2Enabled) {
     const timeout = opts?.timeoutInSeconds;
+    const { options, choice } = await writeMethodOptions(signer.publicKey, timeout);
     const tx = await marketCore(buildSigner, timeout !== undefined ? { timeoutInSeconds: timeout } : undefined).buy(
       {
         trader: source,
@@ -866,13 +879,14 @@ export async function prepareBuy(
         collateral_in: params.collateralIn,
         min_shares_out: minSharesOut,
       },
-      timeout !== undefined ? { timeoutInSeconds: timeout } : undefined,
+      options,
     );
     simulated(tx);
     return {
       tx,
       kind: "buy",
       contract: "marketCore",
+      inclusionFee: choice,
       derived: { min_shares_out: { value: minSharesOut, from: `quote ${quote.toString()} shares, ${params.slippageBps / 100}% slippage` } },
       intent: {
         trader: source,
@@ -892,6 +906,7 @@ export async function prepareBuy(
   const txDeadline = deadlineFor("buy", ledgerNow, closeTime, opts?.timeoutInSeconds);
   const limit = deriveBuyLimitPriceBps(params.collateralIn, minSharesOut);
 
+  const { options, choice } = await writeMethodOptions(signer.publicKey, txDeadline.timeoutInSeconds);
   const tx = await marketCore(buildSigner, { timeoutInSeconds: txDeadline.timeoutInSeconds }).buy_v2(
     {
       trader: source,
@@ -902,7 +917,7 @@ export async function prepareBuy(
       limit_price_bps: limit.limitPriceBps,
       deadline: clampOnChainDeadline(txDeadline.maxTime),
     },
-    { timeoutInSeconds: txDeadline.timeoutInSeconds },
+    options,
   );
   simulated(tx);
   const envelopeMaxTime = tx.built?.timeBounds?.maxTime;
@@ -912,6 +927,7 @@ export async function prepareBuy(
     tx,
     kind: "buy",
     contract: "marketCore",
+    inclusionFee: choice,
     derived: {
       min_shares_out: { value: minSharesOut, from: `quote ${quote.toString()} shares, ${params.slippageBps / 100}% slippage` },
       limit_price_bps: {
@@ -953,6 +969,7 @@ export async function prepareSell(
 
   if (!v2Enabled) {
     const timeout = opts?.timeoutInSeconds;
+    const { options, choice } = await writeMethodOptions(signer.publicKey, timeout);
     const tx = await marketCore(buildSigner, timeout !== undefined ? { timeoutInSeconds: timeout } : undefined).sell(
       {
         trader: source,
@@ -961,13 +978,14 @@ export async function prepareSell(
         collateral_out: params.collateralOut,
         max_shares_in: params.maxSharesIn,
       },
-      timeout !== undefined ? { timeoutInSeconds: timeout } : undefined,
+      options,
     );
     simulated(tx);
     return {
       tx,
       kind: "sell",
       contract: "marketCore",
+      inclusionFee: choice,
       derived: { max_shares_in: { value: params.maxSharesIn, from: "quote and slippage limit" } },
       intent: {
         trader: source,
@@ -985,6 +1003,7 @@ export async function prepareSell(
   const txDeadline = deadlineFor("sell", ledgerNow, closeTime, opts?.timeoutInSeconds);
   const limit = deriveSellLimitPriceBps(params.collateralOut, params.maxSharesIn);
 
+  const { options, choice } = await writeMethodOptions(signer.publicKey, txDeadline.timeoutInSeconds);
   const tx = await marketCore(buildSigner, { timeoutInSeconds: txDeadline.timeoutInSeconds }).sell_v2(
     {
       trader: source,
@@ -995,7 +1014,7 @@ export async function prepareSell(
       limit_price_bps: limit.limitPriceBps,
       deadline: clampOnChainDeadline(txDeadline.maxTime),
     },
-    { timeoutInSeconds: txDeadline.timeoutInSeconds },
+    options,
   );
   simulated(tx);
   const envelopeMaxTime = tx.built?.timeBounds?.maxTime;
@@ -1005,6 +1024,7 @@ export async function prepareSell(
     tx,
     kind: "sell",
     contract: "marketCore",
+    inclusionFee: choice,
     derived: {
       max_shares_in: { value: params.maxSharesIn, from: "quote and slippage limit" },
       limit_price_bps: {
@@ -1041,15 +1061,17 @@ export async function prepareRedeem(
       ? { publicKey: source, signTransaction: signer.signTransaction }
       : signer;
   const timeout = opts?.timeoutInSeconds;
+  const { options, choice } = await writeMethodOptions(signer.publicKey, timeout);
   const tx = await marketCore(buildSigner, timeout !== undefined ? { timeoutInSeconds: timeout } : undefined).redeem(
     { holder: source, market_id: id },
-    timeout !== undefined ? { timeoutInSeconds: timeout } : undefined,
+    options,
   );
   simulated(tx);
   return {
     tx,
     kind: "redeem",
     contract: "marketCore",
+    inclusionFee: choice,
     derived: {},
     intent: { holder: source, market_id: id.toString() },
     builtAt: Date.now(),
@@ -1085,17 +1107,19 @@ export async function prepareUsdcTransfer(
     opts?.sourceAccount && opts.sourceAccount !== signer.publicKey
       ? { publicKey: source, signTransaction: signer.signTransaction }
       : signer;
+  const { options, choice } = await writeMethodOptions(signer.publicKey, opts?.timeoutInSeconds);
   const tx = await token.transfer(
     { from: source, to: params.to, amount: params.amount },
     buildSigner,
     undefined,
-    opts?.timeoutInSeconds !== undefined ? { timeoutInSeconds: opts.timeoutInSeconds } : {},
+    options,
   );
   simulated(tx, "marketCore");
   return {
     tx,
     kind: "usdc-transfer",
     contract: "usdc",
+    inclusionFee: choice,
     derived: {},
     intent: { from: source, to: params.to, amount: params.amount.toString() },
     builtAt: Date.now(),
@@ -1121,6 +1145,26 @@ function checkSimulatedEffects(prep: PreparedWrite, model: ReviewModel): Effect[
   return undefined;
 }
 
+async function assertPreparedSafety(prepared: PreparedWrite, model: ReviewModel): Promise<void> {
+  const sim = prepared.tx.simulation as { latestLedger?: number } | undefined;
+  const auth = checkAuthorization(prepared, {
+    latestLedger: typeof sim?.latestLedger === "number" ? sim.latestLedger : undefined,
+    source: prepared.tx.built?.source,
+  });
+  if (!auth.ok) {
+    const first = auth.violations[0];
+    reportError({ ...first, name: "AuthorizationViolation" }, { feature: "verify", extra: { code: first.code, path: first.path } });
+    throw new UserFacingError({
+      kind: "bad-auth",
+      code: first.code,
+      message: `The transaction's authorization does not match what you reviewed (${first.code}). ${first.detail}`,
+    });
+  }
+  model.authorizations = auth.entries.map((entry) => describeInvocationNode(entry.tree));
+  model.inclusionFee = prepared.inclusionFee;
+  model.feeAssessment = await enforceFeePolicy(prepared);
+}
+
 export async function reviewPreparedWrite(
   initial: PreparedWrite,
   review: PreparedWriteReview | undefined,
@@ -1133,6 +1177,7 @@ export async function reviewPreparedWrite(
   assertPreparedInvocation(current, initialModel);
   assertIntentMatches(initialModel, current.intent);
   const initialEffects = checkSimulatedEffects(current, initialModel);
+  await assertPreparedSafety(current, initialModel);
 
   if (!review) return { prepared: initial, model: initialModel };
 
@@ -1143,6 +1188,7 @@ export async function reviewPreparedWrite(
     assertPreparedInvocation(current, model);
     assertIntentMatches(model, current.intent);
     const effects = checkSimulatedEffects(current, model);
+    await assertPreparedSafety(current, model);
     if (!(await review(current, model, previousModel, forceReview, effects))) {
       throw new UserFacingError({ kind: "rejected", message: "You cancelled the transaction review." });
     }
@@ -1158,6 +1204,7 @@ export async function reviewPreparedWrite(
     assertPreparedInvocation(refreshed, freshModel);
     assertIntentMatches(freshModel, refreshed.intent);
     checkSimulatedEffects(refreshed, freshModel);
+    await assertPreparedSafety(refreshed, freshModel);
     current = refreshed;
     previousModel = beforeRefresh;
     forceReview = true;
@@ -1499,8 +1546,8 @@ export function useRedeem() {
 /** The creator's LP pool is separate from their ordinary YES/NO position. */
 /** claim_lp_fees / transfer_lp are only present once the contracts submodule is bumped; see marketCoreSupports. */
 type LpFeeCalls = {
-  claim_lp_fees(args: { market_id: bigint }): Promise<AssembledTransaction<bigint>>;
-  transfer_lp(args: { market_id: bigint; new_creator: string }): Promise<AssembledTransaction<unknown>>;
+  claim_lp_fees(args: { market_id: bigint }, options?: { fee: string }): Promise<AssembledTransaction<bigint>>;
+  transfer_lp(args: { market_id: bigint; new_creator: string }, options?: { fee: string }): Promise<AssembledTransaction<unknown>>;
 };
 
 /** Reads FeeTerms(marketId) and LpFees(marketId) for the creator panel (#491). */
@@ -1530,7 +1577,9 @@ export function useClaimLpFees() {
         if (!marketCoreSupports("claim_lp_fees")) {
           throw new UserFacingError({ kind: "contract", message: "LP fee claims aren't available on this deployment yet." });
         }
-        const tx = await (marketCore(signer) as unknown as LpFeeCalls).claim_lp_fees({ market_id: toId(marketId) });
+        const { options } = await writeMethodOptions(signer.publicKey, undefined);
+        const tx = await (marketCore(signer) as unknown as LpFeeCalls).claim_lp_fees({ market_id: toId(marketId) }, options);
+        await enforceFeePolicy({ tx, kind: "lp-claim" });
         const { value, txHash } = await runner.start(tx, confirmedAmount);
         return { amount: value, txHash, holder: signer.publicKey };
       });
@@ -1556,7 +1605,9 @@ export function useTransferLp() {
         if (market.lp_claimed) throw new UserFacingError({ kind: "contract", code: "AlreadyClaimed", message: "The pool is already claimed, so the LP role can't move." });
         const problem = validateLpRecipient(newCreator, signer.publicKey);
         if (problem) throw new UserFacingError({ kind: "contract", message: problem });
-        const tx = await (marketCore(signer) as unknown as LpFeeCalls).transfer_lp({ market_id: toId(marketId), new_creator: newCreator.trim() });
+        const { options } = await writeMethodOptions(signer.publicKey, undefined);
+        const tx = await (marketCore(signer) as unknown as LpFeeCalls).transfer_lp({ market_id: toId(marketId), new_creator: newCreator.trim() }, options);
+        await enforceFeePolicy({ tx, kind: "lp-transfer" });
         await runner.start(tx, () => true);
         return { holder: signer.publicKey, newCreator: newCreator.trim() };
       });
@@ -1578,7 +1629,9 @@ export function useClaimPoolRemainder() {
         if (!isWalletCreator(market, signer.publicKey)) throw new UserFacingError({ kind: "contract", message: "Only this market's creator can claim its pool." });
         if (market.lp_claimed) throw new UserFacingError({ kind: "contract", code: "AlreadyClaimed", message: "This pool has already been claimed." });
         if (settlementOf(market.status) === null) throw new UserFacingError({ kind: "contract", code: "NotFinal", message: "Available after the market resolves or is voided." });
-        const tx = await marketCore(signer).claim_pool_remainder({ market_id: toId(marketId) });
+        const { options } = await writeMethodOptions(signer.publicKey, undefined);
+        const tx = await marketCore(signer).claim_pool_remainder({ market_id: toId(marketId) }, options);
+        await enforceFeePolicy({ tx, kind: "pool-claim" });
         const { value, txHash } = await runner.start(tx, confirmedAmount);
         return { payout: value, txHash, holder: signer.publicKey };
       });
@@ -1654,7 +1707,9 @@ export function useExpireMarket() {
               message: "The simulated expiry outcome changed before signing. Please review and try again.",
             });
           }
-          const tx = await resolver(signer).expire_market({ market_id: id });
+          const { options } = await writeMethodOptions(signer.publicKey, undefined);
+          const tx = await resolver(signer).expire_market({ market_id: id }, options);
+          await enforceFeePolicy({ tx, kind: "resolver-expire" });
           const { txHash } = await runner.start(tx, () => undefined);
           return { txHash, effect: fresh.effect, holder: signer.publicKey };
         },
@@ -1701,7 +1756,9 @@ export function useOpenFallback() {
               message: "The simulated fallback outcome changed before signing. Please review and try again.",
             });
           }
-          const tx = await resolver(signer).open_fallback({ market_id: id });
+          const { options } = await writeMethodOptions(signer.publicKey, undefined);
+          const tx = await resolver(signer).open_fallback({ market_id: id }, options);
+          await enforceFeePolicy({ tx, kind: "resolver-fallback" });
           const { txHash } = await runner.start(tx, () => undefined);
           return { txHash, effect: fresh.effect, holder: signer.publicKey };
         },
@@ -2246,6 +2303,7 @@ export function usePrepareMultisig() {
       const requestedTimeout =
         ("timeoutInSeconds" in input && input.timeoutInSeconds) || MULTISIG_DEFAULT_TIMEOUT_S;
       const dummy = multisigDummySigner(sourceAccount);
+      const { options: multisigOptions } = await multisigWriteMethodOptions(sourceAccount, requestedTimeout);
       // A never-called signer proves the prepare path cannot submit: any
       // accidental signAndSend throws instead of touching the network.
       void dummy;
@@ -2268,7 +2326,7 @@ export function usePrepareMultisig() {
         const minSharesOut = minOut(quote, slippage);
         tx = (await marketCore({ publicKey: sourceAccount, signTransaction: async () => { throw new Error("Multisig prepare never signs."); } }, { timeoutInSeconds: timeout }).buy(
           { trader: sourceAccount, market_id: id, outcome: Outcomes[input.outcome], collateral_in: input.collateralIn, min_shares_out: minSharesOut },
-          { timeoutInSeconds: timeout },
+          { ...multisigOptions, timeoutInSeconds: timeout },
         )) as unknown as AssembledTransaction<unknown>;
         simulated(tx);
         kind = "buy";
@@ -2298,7 +2356,7 @@ export function usePrepareMultisig() {
         );
         tx = (await marketCore({ publicKey: sourceAccount, signTransaction: async () => { throw new Error("Multisig prepare never signs."); } }, { timeoutInSeconds: timeout }).sell(
           { trader: sourceAccount, market_id: id, outcome: Outcomes[input.outcome], collateral_out: collateralOut, max_shares_in: maxSharesIn },
-          { timeoutInSeconds: timeout },
+          { ...multisigOptions, timeoutInSeconds: timeout },
         )) as unknown as AssembledTransaction<unknown>;
         simulated(tx);
         kind = "sell";
@@ -2317,7 +2375,7 @@ export function usePrepareMultisig() {
         const timeout = await cappedTimeout(requestedTimeout, undefined, null);
         tx = (await marketCore({ publicKey: sourceAccount, signTransaction: async () => { throw new Error("Multisig prepare never signs."); } }, { timeoutInSeconds: timeout }).redeem(
           { holder: sourceAccount, market_id: id },
-          { timeoutInSeconds: timeout },
+          { ...multisigOptions, timeoutInSeconds: timeout },
         )) as unknown as AssembledTransaction<unknown>;
         simulated(tx);
         kind = "redeem";
@@ -2332,7 +2390,7 @@ export function usePrepareMultisig() {
           { from: sourceAccount, to: input.to, amount: input.amount },
           { publicKey: sourceAccount, signTransaction: async () => { throw new Error("Multisig prepare never signs."); } },
           undefined,
-          { timeoutInSeconds: timeout },
+          { ...multisigOptions, timeoutInSeconds: timeout },
         )) as unknown as AssembledTransaction<unknown>;
         simulated(tx, "marketCore");
         kind = "transfer";
@@ -2347,6 +2405,19 @@ export function usePrepareMultisig() {
       const auth = await readAccountAuth(meta.sourceAccount, server);
       const threshold = requiredThreshold(tx.built as unknown as import("@stellar/stellar-sdk").Transaction, auth);
       const nonInvoker = nonInvokerAddresses(tx);
+      const authReport = checkAuthorization(
+        { tx, kind: kind === "transfer" ? "usdc-transfer" : kind, intent: args },
+        { latestLedger: tx.simulation?.latestLedger, source: meta.sourceAccount },
+      );
+      if (!authReport.ok) {
+        const first = authReport.violations[0];
+        reportError({ ...first, name: "AuthorizationViolation" }, { feature: "verify", extra: { code: first.code, path: first.path } });
+        throw new UserFacingError({
+          kind: "bad-auth",
+          code: first.code,
+          message: `The multisig transaction's authorization does not match the request (${first.code}). ${first.detail}`,
+        });
+      }
       const session: MultisigSession = {
         id: newSessionId(),
         kind,

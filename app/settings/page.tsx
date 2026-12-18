@@ -5,6 +5,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useWallet } from "@/lib/contexts/WalletContext";
 import { TimingSettings } from "@/components/settings/timing-settings";
+import { FeeSettings } from "@/components/settings/fee-settings";
 import { usePaymentEvents, useSetSpendingAllowance, useSpendingAllowance } from "@/lib/hooks/useTraces";
 import { apiNumberToRaw, computeTodayUsage, rawToApiNumber, validateAllowance } from "@/lib/format/allowance";
 import { formatUsdc, tryParseUsdc } from "@/lib/stellar/units";
@@ -255,6 +256,9 @@ export default function SettingsPage() {
         <div className="space-y-8 md:col-span-5">
           <SettingsSection title="Trading defaults" icon="settings_input_component">
             <TimingSettings address={wallet.address} />
+            <div className="mt-8 border-t border-outline-variant pt-6">
+              <FeeSettings address={wallet.address} />
+            </div>
           </SettingsSection>
         </div>
       </div>
