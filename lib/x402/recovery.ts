@@ -63,6 +63,25 @@ export class TraceLockUnavailableError extends Error {
   }
 }
 
+export class TraceLockLostError extends Error {
+  constructor(
+    message = "Another tab took over the payment lock while this operation was in flight.",
+  ) {
+    super(message);
+    this.name = "TraceLockLostError";
+  }
+}
+
+export interface ClaimHandle {
+  renew(): Promise<boolean>;
+  release(): Promise<void>;
+  lost: AbortSignal;
+}
+
+export interface TraceLockContext {
+  lost?: AbortSignal;
+}
+
 export interface PaymentJournal {
   /** Resolves once the write is durably committed. */
   put(entry: JournalEntry): Promise<void>;
@@ -76,7 +95,7 @@ export interface PaymentJournal {
    * transaction). Returns a release callback when acquired, or `null` when
    * another tab holds a non-expired claim.
    */
-  acquireClaim?(key: string, ttlMs?: number): Promise<(() => Promise<void>) | null>;
+  acquireClaim?(key: string, ttlMs?: number): Promise<ClaimHandle | (() => Promise<void>) | null>;
 }
 
 // ─── IndexedDB journal ──────────────────────────────────────────────────────
@@ -91,6 +110,7 @@ const BY_WALLET = "byWallet";
 const STRICT: IDBTransactionOptions = { durability: "strict" };
 
 export const TRACE_CLAIM_TTL_MS = 30_000;
+export const TRACE_CLAIM_RENEW_MS = 10_000;
 export const TRACE_CLAIM_POLL_MS = 50;
 export const TRACE_CLAIM_MAX_WAIT_MS = 35_000;
 
@@ -150,7 +170,7 @@ async function acquireIdbClaim(
   getDb: () => Promise<IDBDatabase>,
   key: string,
   ttlMs: number,
-): Promise<(() => Promise<void>) | null> {
+): Promise<ClaimHandle | null> {
   const db = await getDb();
   const owner = makeClaimOwner();
   const now = Date.now();
@@ -184,8 +204,30 @@ async function acquireIdbClaim(
 
   if (!acquired) return null;
 
+  const lostController = new AbortController();
   let released = false;
-  return async () => {
+
+  const renew = async (): Promise<boolean> => {
+    if (released || lostController.signal.aborted) return false;
+    try {
+      const tx = db.transaction(CLAIMS_STORE, "readwrite", STRICT);
+      const store = tx.objectStore(CLAIMS_STORE);
+      const current = await requestResult(store.get(key) as IDBRequest<TraceClaimRecord | undefined>);
+      if (current?.owner !== owner) {
+        await transactionDone(tx);
+        lostController.abort();
+        return false;
+      }
+      store.put({ key, owner, expiresAt: Date.now() + ttlMs });
+      await transactionDone(tx);
+      return true;
+    } catch {
+      lostController.abort();
+      return false;
+    }
+  };
+
+  const release = async () => {
     if (released) return;
     released = true;
     try {
@@ -205,6 +247,8 @@ async function acquireIdbClaim(
       // ignore
     }
   };
+
+  return { renew, release, lost: lostController.signal };
 }
 
 /**
@@ -345,16 +389,16 @@ export async function withTraceLock<T>(
   wallet: string,
   network: X402Network,
   onChainTraceId: string,
-  fn: () => Promise<T>,
+  fn: (ctx?: TraceLockContext) => Promise<T>,
   opts: TraceLockOptions = {},
 ): Promise<T> {
   const lockKey = `${CHANNEL}:${network}:${wallet}:${onChainTraceId}`;
   const locks = (globalThis.navigator as Navigator | undefined)?.locks;
   if (locks) {
-    return locks.request(lockKey, fn) as Promise<T>;
+    return locks.request(lockKey, () => fn()) as Promise<T>;
   }
 
-  let acquire: ((key: string, ttlMs?: number) => Promise<(() => Promise<void>) | null>) | null =
+  let acquire: ((key: string, ttlMs?: number) => Promise<ClaimHandle | (() => Promise<void>) | null>) | null =
     opts.journal?.acquireClaim ?? null;
 
   if (!acquire && typeof globalThis.indexedDB !== "undefined") {
@@ -378,19 +422,29 @@ export async function withTraceLock<T>(
   const maxWaitMs = opts.maxWaitMs ?? TRACE_CLAIM_MAX_WAIT_MS;
   const deadline = Date.now() + maxWaitMs;
 
-  let release: (() => Promise<void>) | null = null;
+  let acquired: ClaimHandle | (() => Promise<void>) | null = null;
   while (true) {
-    release = await acquire(lockKey, ttlMs);
-    if (release) break;
+    acquired = await acquire(lockKey, ttlMs);
+    if (acquired) break;
     if (Date.now() >= deadline) {
       throw new TraceLockUnavailableError("Another tab holds the payment lock for this trace and did not release it in time.");
     }
     await new Promise<void>((resolve) => setTimeout(resolve, TRACE_CLAIM_POLL_MS));
   }
 
+  const handle: ClaimHandle | null = typeof acquired === "function" ? null : acquired;
+  const release = typeof acquired === "function" ? acquired : acquired.release;
+  const renewIntervalMs = Math.max(1, Math.min(TRACE_CLAIM_RENEW_MS, Math.floor(ttlMs / 3)));
+  const timer = handle
+    ? setInterval(() => {
+        void handle.renew();
+      }, renewIntervalMs)
+    : null;
+
   try {
-    return await fn();
+    return await fn(handle ? { lost: handle.lost } : undefined);
   } finally {
+    if (timer) clearInterval(timer);
     await release();
   }
 }

@@ -7,12 +7,14 @@ import { normalizeHash, type TraceCheck } from "@/lib/stellar/trace";
 import {
   REDELIVERABLE_STATES,
   JournalUnavailableError,
+  TraceLockLostError,
   checkSettlement,
   inspectPaymentHeader,
   withTraceLock,
   type JournalEntry,
   type PaymentJournal,
   type SettlementChain,
+  type TraceLockContext,
   type X402Network,
 } from "./recovery";
 
@@ -280,7 +282,7 @@ export async function unlockTrace(opts: UnlockOptions, deps: UnlockDeps): Promis
   const { assertDurableStorage } = await import("@/lib/storage/quota");
   await assertDurableStorage("x402");
   const network = deps.transport.network;
-  const lock = deps.lock ?? (<T,>(fn: () => Promise<T>) => withTraceLock(opts.wallet, network, opts.onChainTraceId, fn, { journal }));
+  const lock = deps.lock ?? (<T,>(fn: (ctx?: TraceLockContext) => Promise<T>) => withTraceLock(opts.wallet, network, opts.onChainTraceId, fn, { journal }));
   const sleep = deps.sleep ?? defaultSleep;
   const delays = deps.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
 
@@ -350,7 +352,7 @@ export async function unlockTrace(opts: UnlockOptions, deps: UnlockDeps): Promis
     }
   };
 
-  return lock(async () => {
+  return lock(async (lockCtx?: TraceLockContext) => {
     const open = await journal.findOpen(opts.wallet, network, opts.onChainTraceId);
     if (open?.state === "delivered") return finish(open, null, 0n);
     if (open?.state === "settled-undelivered") {
@@ -371,6 +373,7 @@ export async function unlockTrace(opts: UnlockOptions, deps: UnlockDeps): Promis
     if (!decision.allow) return { status: "denied", reason: decision.reason, message: decision.message };
 
     opts.signal?.throwIfAborted();
+    if (lockCtx?.lost?.aborted) throw new TraceLockLostError();
     const paymentHeader = await deps.sign(first.paymentRequired, requirement);
     const now = Date.now();
     const entry: JournalEntry = {
@@ -390,6 +393,9 @@ export async function unlockTrace(opts: UnlockOptions, deps: UnlockDeps): Promis
     };
     // Write-ahead: the signed payment is durable before it leaves the browser.
     await journal.put(entry);
+    if (lockCtx?.lost?.aborted) {
+      return { status: "retryable", entry, error: "Trace lock lost after signing; another tab owns redelivery." };
+    }
     return redeliver(entry);
   });
 }
