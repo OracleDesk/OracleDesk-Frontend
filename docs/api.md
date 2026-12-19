@@ -10,6 +10,10 @@ Base URL: `/api/v1` (probes: `/livez`, `/readyz`; `/health` is deprecated and em
 
 ## Conventions
 
+The full list of error codes and their HTTP statuses is generated from the
+backend into `lib/errors/api-codes.generated.json`; the codes quoted below are
+examples in context.
+
 ### Envelope
 
 Every response, success or error:

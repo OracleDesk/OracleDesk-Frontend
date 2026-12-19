@@ -135,6 +135,44 @@ export interface ApiErrorPayload {
   requestId?: string;
 }
 
+const KNOWN_API_CODES: ReadonlySet<string> = new Set(API_ERROR_CODES);
+const isKnownApiCode = (code: string): code is ApiErrorCode => KNOWN_API_CODES.has(code);
+
+/** The only server `details` fields that may reach ICU formatting, per code. */
+const API_MESSAGE_PARAMS: Partial<Record<ApiErrorCode, readonly string[]>> = {
+  RATE_LIMITED: ["seconds"],
+  POW_REQUIRED: ["seconds"],
+  COPY_TRADE_PENDING: ["seconds"],
+  ALLOWANCE_DAILY_LIMIT: ["limit"],
+};
+
+/** Allow-listed, type-checked message parameters: `details` is server-controlled. */
+export function apiMessageParams(errorCode: string, details: unknown, retryAfterSeconds?: number): Record<string, string | number> {
+  const allowed = API_MESSAGE_PARAMS[errorCode.slice("api.".length) as ApiErrorCode] ?? [];
+  const source = (details && typeof details === "object" ? details : {}) as Record<string, unknown>;
+  const params: Record<string, string | number> = {};
+  for (const key of allowed) {
+    const value = source[key];
+    if (typeof value === "number" && Number.isFinite(value)) params[key] = value;
+    else if (typeof value === "string" && value.length <= 64 && !/[{}<>]/.test(value)) params[key] = value;
+  }
+  // The Retry-After header wins over the body's copy.
+  const seconds = retryAfterSeconds ?? source.retryAfterSeconds;
+  if (allowed.includes("seconds") && typeof seconds === "number" && Number.isFinite(seconds)) params.seconds = seconds;
+  return params;
+}
+
+/** Codes a newer backend emitted that this build cannot name, reported once each per session. */
+const reportedUnknownCodes = new Set<string>();
+function reportUnknownCode(code: string | undefined): void {
+  if (!code || isKnownApiCode(code) || reportedUnknownCodes.has(code)) return;
+  reportedUnknownCodes.add(code);
+  // Loaded on demand: the reporter reads browser globals as soon as it is imported.
+  void import("@/lib/observability/report")
+    .then(({ reportError }) => reportError(new Error(`Unknown API error code: ${code.slice(0, 64)}`), { feature: "api-error-catalog" }))
+    .catch(() => undefined);
+}
+
 export class ApiError extends Error {
   readonly code: string;
   readonly status: number;
@@ -176,16 +214,8 @@ export class ApiError extends Error {
       requestId = errorOrStatus.requestId ?? (typeof detailsArg === "string" ? detailsArg : undefined);
     }
 
-    const isKnown = (API_ERROR_CODES as readonly string[]).includes(payloadCode);
-    const errorCode: ApiCode = isKnown ? `api.${payloadCode as ApiErrorCode}` : "api.HTTP_UNKNOWN";
-    const params: Record<string, string | number> =
-      typeof payloadDetails === "object" && payloadDetails
-        ? { ...(payloadDetails as Record<string, string | number>) }
-        : {};
-    if (retryAfterSeconds !== undefined && params.seconds === undefined) {
-      params.seconds = retryAfterSeconds;
-    }
-    const userMsg = messageFor(errorCode, params);
+    const errorCode: ApiCode = isKnownApiCode(payloadCode) ? `api.${payloadCode}` : "api.HTTP_UNKNOWN";
+    const userMsg = messageFor(errorCode, apiMessageParams(errorCode, payloadDetails, retryAfterSeconds));
     super(userMsg);
     this.name = "ApiError";
     this.code = payloadCode;
@@ -579,6 +609,7 @@ async function request<T>(
       authInvalidListeners.forEach((listener) => listener());
     }
 
+    reportUnknownCode(apiError?.code);
     // Prefer the backend's own id when it echoes one (issue #124).
     const serverRequestId = response.headers.get("x-request-id") ?? undefined;
 

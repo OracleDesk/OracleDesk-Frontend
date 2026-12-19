@@ -23,7 +23,7 @@ export { END_MARKER };
 
 const HTTP_METHODS = new Set(["get", "post", "put", "patch", "delete"]);
 
-function walkTs(dir) {
+export function walkTs(dir) {
   if (!existsSync(dir)) return [];
   const out = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
