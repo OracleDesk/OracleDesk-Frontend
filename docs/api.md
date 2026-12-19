@@ -647,9 +647,11 @@ Every call in the frontend (`lib/api/*.ts` and `app/`/`components/`), extracted 
 | `getSpendingAllowance` | `lib/api/traces.ts:227` | `GET /traces/access/allowance` |
 | `setSpendingAllowance` | `lib/api/traces.ts:236` | `PUT /traces/access/allowance` |
 | `getPaymentEventsWithValidation` | `lib/api/traces.ts:244` | `GET /traces/payments` |
-| `getCopyTradeQuote` | `lib/api/trade.ts:39` | `GET /trade/copy/quote` |
-| `initiateCopyTrade` | `lib/api/trade.ts:47` | `POST /trade/copy` |
-| `confirmCopyTrade` | `lib/api/trade.ts:61` | `PATCH /trade/copy/:param/confirm` |
+| `getCopyTradeQuote` | `lib/api/trade.ts:38` | `GET /trade/copy/quote` |
+| `initiateCopyTrade` | `lib/api/trade.ts:46` | `POST /trade/copy` |
+| `confirmCopyTrade` | `lib/api/trade.ts:60` | `PATCH /trade/copy/:param/confirm` |
+| `getCopyTrade` | `lib/api/trade.ts:73` | `GET /trade/copy/:param` |
+| `listCopyTrades` | `lib/api/trade.ts:83` | `GET /trade/copy` |
 | `response` | `lib/api/treasury-admin.ts:75` | `POST /admin/treasury/operations/prepare` |
 | `response` | `lib/api/treasury-admin.ts:83` | `GET /admin/treasury/operations` |
 | `response` | `lib/api/treasury-admin.ts:90` | `GET /admin/treasury/operations/:param` |
@@ -661,7 +663,7 @@ Every call in the frontend (`lib/api/*.ts` and `app/`/`components/`), extracted 
 
 ### Backend route coverage (`OracleDesk/OracleDesk-Backend` @ `3a2a1b0411fde860341d86c8b7a71294ec8f6bb8`)
 
-- **Used:** 46 · **Available but unused:** 66 · **Called but missing:** 14
+- **Used:** 48 · **Available but unused:** 64 · **Called but missing:** 14
 
 | Status | Method & Path | Middleware | Frontend call sites |
 |---|---|---|---|
@@ -707,7 +709,9 @@ Every call in the frontend (`lib/api/*.ts` and `app/`/`components/`), extracted 
 | used | `PUT /traces/access/allowance` | `requireAuth`, `idempotent()` | `setSpendingAllowance` |
 | used | `GET /traces/payments` | `requireAuth` | `getPaymentEventsWithValidation` |
 | used | `POST /traces/verify` | `requireAuth`, `idempotent()` | `verifyTrace` |
+| used | `GET /trade/copy` | `requireAuth` | `listCopyTrades` |
 | used | `POST /trade/copy` | `requireAuth`, `idempotent({ required: true })` | `initiateCopyTrade` |
+| used | `GET /trade/copy/:id` | `requireAuth` | `getCopyTrade` |
 | used | `PATCH /trade/copy/:id/confirm` | `requireAuth`, `idempotent()` | `confirmCopyTrade` |
 | used | `GET /trade/copy/quote` | `requireAuth` | `getCopyTradeQuote` |
 | used | `GET /wallets/:address/stats` | — | `getWalletStats` |
@@ -771,8 +775,6 @@ Every call in the frontend (`lib/api/*.ts` and `app/`/`components/`), extracted 
 | available-but-unused | `POST /traces/payment-intents` | `requireAuth` | — |
 | available-but-unused | `GET /traces/payment-intents/:id` | `requireAuth` | — |
 | available-but-unused | `POST /traces/payment-intents/:id/submit` | `requireAuth` | — |
-| available-but-unused | `GET /trade/copy` | `requireAuth` | — |
-| available-but-unused | `GET /trade/copy/:id` | `requireAuth` | — |
 | available-but-unused | `GET /trade/copy/summary` | `requireAuth` | — |
 | available-but-unused | `POST /x402/allowance/commit` | `idempotent({ required: true })` | — |
 | available-but-unused | `POST /x402/allowance/release` | `idempotent({ required: true })` | — |

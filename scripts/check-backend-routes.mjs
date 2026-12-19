@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { canonicalRouteKey, classifyCoverage, extractFrontendCalls, loadSnapshot, routeMatches } from "./gen-api-docs.mjs";
+import { canonicalRouteKey, classifyCoverage, extractFrontendCalls, loadSnapshot } from "./gen-api-docs.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const ALLOW = "scripts/backend-routes.allow.json";

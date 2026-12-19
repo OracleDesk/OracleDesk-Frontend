@@ -169,7 +169,7 @@ function reportUnknownCode(code: string | undefined): void {
   reportedUnknownCodes.add(code);
   // Loaded on demand: the reporter reads browser globals as soon as it is imported.
   void import("@/lib/observability/report")
-    .then(({ reportError }) => reportError(new Error(`Unknown API error code: ${code.slice(0, 64)}`), { feature: "api-error-catalog" }))
+    .then(({ reportError }) => reportError(new Error(`Unknown API error code: ${code.slice(0, 64)}`)))
     .catch(() => undefined);
 }
 

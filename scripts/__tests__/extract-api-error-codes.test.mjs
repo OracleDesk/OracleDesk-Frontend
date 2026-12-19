@@ -59,7 +59,8 @@ describe("check:api-errors", () => {
 
   it("fails on a missing message, an orphan key and a commit mismatch", () => {
     const { dir, messages, write } = workspace();
-    const { COPY_TRADE_PENDING, ...rest } = messages;
+    const rest = { ...messages };
+    delete rest.COPY_TRADE_PENDING;
     write("lib/i18n/messages/en.json", { errors: { api: { ...rest, ORPHAN_CODE: "m" } } });
     write("docs/backend-ref.json", '{"commit": "other"}');
     const errors = checkApiErrorCodes(dir).errors.join("\n");

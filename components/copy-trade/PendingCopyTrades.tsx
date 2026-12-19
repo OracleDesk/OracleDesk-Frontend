@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { useCopyTradeOutbox } from "@/lib/hooks/useCopyTrade";
+import { useTranslations } from "@/lib/i18n/provider";
+import type { CopyTradeMessageKey, OutboxEntry } from "@/lib/copy-trade/outbox";
 import { useWallet } from "@/lib/contexts/WalletContext";
 import { explorerAccount, explorerTx } from "@/lib/stellar/config";
 import { formatUsdc } from "@/lib/stellar/units";
@@ -10,12 +12,29 @@ export function PendingCopyTrades() {
   const { entries, retry, dismiss, needsSession } = useCopyTradeOutbox();
   const { address, ensureSession } = useWallet();
   const [signingIn, setSigningIn] = useState(false);
+  const t = useTranslations();
   const visible = entries.filter((entry) => !entry.dismissed);
   if (!address || !visible.length) return null;
   const signIn = async () => {
     setSigningIn(true);
     try { if (await ensureSession()) for (const entry of visible) if (entry.needsSession) retry(entry.copyTradeId); }
     finally { setSigningIn(false); }
+  };
+  const messages: Record<CopyTradeMessageKey, string> = {
+    "copyTrade.txFailed": t("copyTrade.txFailed"),
+    "copyTrade.mismatch": t("copyTrade.mismatch"),
+    "copyTrade.recorded": t("copyTrade.recorded"),
+    "copyTrade.txUsed": t("copyTrade.txUsed"),
+    "copyTrade.stateChanged": t("copyTrade.stateChanged"),
+    "copyTrade.invalidState": t("copyTrade.invalidState"),
+  };
+  const stateCopy: Record<OutboxEntry["state"], string> = {
+    initiated: t("copyTrade.initiated"),
+    signed: t("copyTrade.signed"),
+    confirming: t("copyTrade.confirming"),
+    confirmed: t("copyTrade.recorded"),
+    abandoned: t("copyTrade.abandoned"),
+    mismatch: t("copyTrade.mismatch"),
   };
   const unresolved = visible.filter((entry) => entry.state !== "confirmed");
   return (
@@ -28,7 +47,8 @@ export function PendingCopyTrades() {
       <ul className="divide-y divide-outline-variant">
         {visible.map((entry) => <li key={entry.copyTradeId} className="py-3">
           <p>Market #{entry.onChainMarketId} · {entry.outcome.toUpperCase()} · {formatUsdc(BigInt(entry.collateralInRaw))} USDC</p>
-          <p role="status" className="mt-1">{entry.state === "confirmed" ? "Trade done and recorded." : entry.state === "initiated" ? "No submitted transaction has been recorded yet." : entry.state}</p>
+          <p role="status" className="mt-1">{entry.messageKey ? messages[entry.messageKey] : stateCopy[entry.state]}</p>
+          {entry.failureCode && <p className="mt-1 text-on-surface-variant">{t("copyTrade.failureCode", { code: entry.failureCode })}</p>}
           {entry.lastError && <p className="mt-1 text-on-surface-variant">{entry.lastError}</p>}
           <div className="mt-2 flex flex-wrap gap-4">
             <a href={(entry.txHash ? explorerTx(entry.txHash) : explorerAccount(address)) ?? undefined} target="_blank" rel="noopener noreferrer" className="underline">{entry.txHash ? "View transaction" : "Check account history"}</a>
