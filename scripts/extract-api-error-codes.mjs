@@ -4,11 +4,10 @@
  *   node scripts/extract-api-error-codes.mjs --backend ../OracleDesk-Backend   # refresh the snapshot
  *   node scripts/extract-api-error-codes.mjs --check                           # offline CI check
  */
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { walkTs } from "./gen-api-docs.mjs";
+import { backendHead, pinBackendCommit, walkTs } from "./gen-api-docs.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SNAPSHOT = "lib/errors/api-codes.generated.json";
@@ -84,15 +83,12 @@ const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8").replace(/^\u
 
 export function writeSnapshot(backendDir, rootDir = ROOT) {
   const { codes, dynamic } = extractCodesFromBackend(backendDir);
-  const backendCommit = execFileSync("git", ["-C", backendDir, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  const backendCommit = backendHead(backendDir);
   const synthesized = SYNTHESIZED_CODES.filter((code) => !codes[code]);
   fs.writeFileSync(path.join(rootDir, SNAPSHOT), JSON.stringify({ backendCommit, codes, synthesized }, null, 2) + "\n");
   fs.writeFileSync(path.join(rootDir, TYPES), renderTypes(codes));
 
-  // Replace only the SHA so the file keeps its layout.
-  const refPath = path.join(rootDir, BACKEND_REF);
-  const ref = fs.readFileSync(refPath, "utf8");
-  fs.writeFileSync(refPath, ref.replace(/("commit"\s*:\s*)"[^"]*"/, `$1"${backendCommit}"`));
+  pinBackendCommit(rootDir, backendCommit);
   return { backendCommit, codes, dynamic };
 }
 

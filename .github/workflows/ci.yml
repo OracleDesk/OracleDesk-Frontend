@@ -71,6 +71,12 @@ jobs:
       - name: Backend API error codes match documentation
         run: npm run check:api-errors
 
+      - name: Frontend calls only mounted backend routes
+        run: npm run check:backend-routes
+
+      - name: docs/api.md call map is current
+        run: npm run check:api-doc
+
       - name: Report contract interface changes
         run: node scripts/spec-diff.mjs --base "origin/${{ github.base_ref || 'main' }}" --summary "$GITHUB_STEP_SUMMARY"
 

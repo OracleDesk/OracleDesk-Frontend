@@ -42,6 +42,8 @@ npm run check:ci-claims  # CONTRIBUTING.md and docs/architecture.md match .githu
 npm run check:bindings   # generated contract code matches the submodule
 npm run check:env        # .env.example documents every NEXT_PUBLIC_* the code reads
 npm run check:api-errors # every backend error code has a message (offline)
+npm run check:backend-routes # every backend call has a mounted route (offline)
+npm run check:api-doc    # docs/api.md call map matches the code
 npm run check:sdk        # root SDK, wallet kit range and bindings agree on one major
 node scripts/spec-diff.mjs --base origin/develop # report contract interface changes
 npm run typecheck
@@ -312,6 +314,17 @@ All errors in OracleDesk use a stable, typed taxonomy with localized messages in
   4. If the pinned commit changed, refresh the contract snapshot with `node scripts/sync-api-contract.mjs --backend ../OracleDesk-Backend`.
 - **Client/Wallet errors**: Defined in `DESCRIBED_ERROR_KINDS` in `lib/errors/codes.ts` with catalog entries under `errors.kind.*`.
 - **Displaying in UI**: Always render errors via `userMessage(err)` from `lib/errors/display.ts` instead of raw `err.message`.
+
+## Backend route snapshot
+
+`docs/backend-routes.json` lists the routes mounted by the pinned backend. After adding or removing a backend call, or to pick up new backend routes:
+
+```bash
+node scripts/gen-api-docs.mjs --snapshot --backend ../OracleDesk-Backend
+node scripts/gen-api-docs.mjs --write
+```
+
+A call with no mounted route fails `check:backend-routes`. An intentionally optional one goes in `scripts/backend-routes.allow.json` with a reason and a tracking reference; remove the entry once the route lands. A method mismatch cannot be allow-listed.
 
 ## Right-to-left (RTL) layout
 

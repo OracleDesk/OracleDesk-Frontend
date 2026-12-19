@@ -8,9 +8,13 @@
  * 1. Backend mounted routes from `--backend <path>` (`src/routes/index.ts` + route files)
  * 2. Frontend `apiClient` call sites in `lib/`, `app/`, `components/`
  *
+ * Without `--backend` the routes come from the committed `docs/backend-routes.json`.
+ *
  * Usage:
  *   node scripts/gen-api-docs.mjs [--backend /path/to/OracleDesk-Backend] [--write]
+ *   node scripts/gen-api-docs.mjs --snapshot --backend /path/to/OracleDesk-Backend
  */
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +26,10 @@ const END_MARKER = "<!-- END GENERATED:API_CALL_MAP -->";
 export { END_MARKER };
 
 const HTTP_METHODS = new Set(["get", "post", "put", "patch", "delete"]);
+const API_PREFIX = "/api/v1";
+const SNAPSHOT = "docs/backend-routes.json";
+/** Functions that build a backend URL from config, which the AST cannot follow. */
+const ENDPOINT_BUILDERS = { vitalsEndpoint: "/telemetry/vitals" };
 
 export function walkTs(dir) {
   if (!existsSync(dir)) return [];
@@ -56,12 +64,68 @@ export function normalizePathExpr(expr) {
   return null;
 }
 
-/** Canonicalizes `:foo` param names to `:param` for route matching. */
+/** True when the expression is, or starts with a call on, the configured API base. */
+function isApiBase(expr) {
+  let node = expr;
+  while (ts.isCallExpression(node) || ts.isPropertyAccessExpression(node)) node = node.expression;
+  return ts.isIdentifier(node) && /^API_(BASE_)?URL$/.test(node.text);
+}
+
+/**
+ * Router-relative path of a raw `fetch`/`sendBeacon` URL, or null when it is not
+ * a backend API call (RPC, telemetry vendors). `??` resolves to its right-hand
+ * default, which is what ships when nothing overrides it.
+ */
+function apiUrlPath(expr, initializers, seen = new Set()) {
+  if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) {
+    return apiUrlPath(expr.right, initializers, seen);
+  }
+  if (ts.isIdentifier(expr)) {
+    const initializer = initializers.get(expr.text);
+    if (!initializer || seen.has(expr.text)) return null;
+    return apiUrlPath(initializer, initializers, seen.add(expr.text));
+  }
+  if (ts.isCallExpression(expr) && ts.isIdentifier(expr.expression)) {
+    return ENDPOINT_BUILDERS[expr.expression.text] ?? null;
+  }
+  if (ts.isTemplateExpression(expr) && expr.head.text === "" && isApiBase(expr.templateSpans[0].expression)) {
+    const [first, ...rest] = expr.templateSpans;
+    return rest.reduce((out, span) => `${out}:param${span.literal.text}`, first.literal.text).split("?")[0];
+  }
+  const path = normalizePathExpr(expr);
+  return path?.startsWith(`${API_PREFIX}/`) ? path.slice(API_PREFIX.length) : null;
+}
+
+/** `method` of a fetch init object; GET when absent. */
+function fetchMethod(init) {
+  if (init && ts.isObjectLiteralExpression(init)) {
+    for (const prop of init.properties) {
+      if (ts.isPropertyAssignment(prop) && prop.name.getText() === "method" && ts.isStringLiteralLike(prop.initializer)) {
+        return prop.initializer.text.toUpperCase();
+      }
+    }
+  }
+  return "GET";
+}
+
+/** A `fetch` or `navigator.sendBeacon` call to the backend, or null. */
+function rawApiCall(node, initializers) {
+  if (!ts.isCallExpression(node) || !node.arguments.length) return null;
+  const callee = node.expression;
+  const isFetch = ts.isIdentifier(callee) && callee.text === "fetch";
+  const isBeacon = ts.isPropertyAccessExpression(callee) && callee.name.text === "sendBeacon" &&
+    ts.isIdentifier(callee.expression) && callee.expression.text === "navigator";
+  if (!isFetch && !isBeacon) return null;
+  const path = apiUrlPath(node.arguments[0], initializers);
+  return path && { method: isBeacon ? "POST" : fetchMethod(node.arguments[1]), path, via: isBeacon ? "sendBeacon" : "fetch" };
+}
+
+/** Canonicalizes `:foo` and `*` segments to `:param` for route matching. */
 export function canonicalRouteKey(method, path) {
   const normPath = path
     .replace(/\/+/g, "/")
     .replace(/\/$/, "")
-    .replace(/:[^/]+/g, ":param") || "/";
+    .replace(/:[^/]+|\*[^/]*/g, ":param") || "/";
   return `${method.toUpperCase()} ${normPath}`;
 }
 
@@ -79,8 +143,12 @@ function enclosingFunctionName(node) {
   return "<module>";
 }
 
-/** Extracts all `apiClient.<method>(path, ...)` call sites from the frontend. */
-export function extractFrontendCalls(rootDir = ROOT) {
+/**
+ * Extracts the frontend's backend calls: `apiClient.<method>(path, ...)`, and raw
+ * `fetch`/`sendBeacon` calls to the API. `apiClient` paths that cannot be read are
+ * appended to `unresolved`.
+ */
+export function extractFrontendCalls(rootDir = ROOT, unresolved = []) {
   const dirs = ["lib", "app", "components"].map((d) => join(rootDir, d));
   const files = dirs.flatMap((d) => walkTs(d));
   const calls = [];
@@ -98,7 +166,11 @@ export function extractFrontendCalls(rootDir = ROOT) {
 
     // Track local string variables like `const path = ...`
     const stringVars = new Map();
+    const initializers = new Map();
     function collectStrings(node) {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+        initializers.set(node.name.text, node.initializer);
+      }
       if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
         const p = normalizePathExpr(node.initializer);
         if (p) stringVars.set(node.name.text, p);
@@ -107,7 +179,14 @@ export function extractFrontendCalls(rootDir = ROOT) {
     }
     collectStrings(sf);
 
+    function record(node, call) {
+      const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+      calls.push({ fn: enclosingFunctionName(node), file: relPath, line: line + 1, ...call });
+    }
+
     function visit(node) {
+      const raw = rawApiCall(node, initializers);
+      if (raw) record(node, raw);
       if (
         ts.isCallExpression(node) &&
         ts.isPropertyAccessExpression(node.expression) &&
@@ -123,14 +202,10 @@ export function extractFrontendCalls(rootDir = ROOT) {
           path = stringVars.get(arg0.text) ?? null;
         }
         if (path && path.startsWith("/")) {
+          record(node, { method, path });
+        } else {
           const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
-          calls.push({
-            fn: enclosingFunctionName(node),
-            file: relPath,
-            line: line + 1,
-            method,
-            path,
-          });
+          unresolved.push({ file: relPath, line: line + 1, method });
         }
       }
       ts.forEachChild(node, visit);
@@ -156,6 +231,30 @@ function summarizeMiddleware(expr, sf) {
   return null;
 }
 
+/** Calls such as `router.use(requireAuth)` that guard every route of a sub-router. */
+function routerMiddlewares(sf) {
+  const found = [];
+  function visit(node) {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === "use" &&
+      node.expression.expression.getText(sf) === "router"
+    ) {
+      found.push(...node.arguments.map((a) => summarizeMiddleware(a, sf)).filter(Boolean));
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(sf);
+  return found;
+}
+
+/** Mounted only when an `if` around it holds, typically an env flag. */
+function isConditional(node) {
+  for (let cur = node.parent; cur; cur = cur.parent) if (ts.isIfStatement(cur)) return true;
+  return false;
+}
+
 /**
  * Extracts mounted Express routes from a backend checkout's `src/routes/index.ts`
  * and its imported route modules using the TypeScript compiler API.
@@ -167,6 +266,7 @@ export function extractBackendRoutes(backendDir) {
   }
   const indexText = readFileSync(indexFile, "utf8");
   const indexSf = ts.createSourceFile("src/routes/index.ts", indexText, ts.ScriptTarget.Latest, true);
+  // Only `router.use` mounts count: `app.ts` mounts the same router again under /internal.
 
   // Map imported identifier -> resolved file path
   const imports = new Map();
@@ -206,7 +306,7 @@ export function extractBackendRoutes(backendDir) {
             .slice(1, -1)
             .map((a) => summarizeMiddleware(a, indexSf))
             .filter(Boolean);
-          mounts.push({ prefix, file: imports.get(lastArg.text), middlewares: mountMiddlewares });
+          mounts.push({ prefix, file: imports.get(lastArg.text), middlewares: mountMiddlewares, conditional: isConditional(node) });
         }
       }
     }
@@ -218,6 +318,8 @@ export function extractBackendRoutes(backendDir) {
   for (const mount of mounts) {
     const modText = readFileSync(mount.file, "utf8");
     const modSf = ts.createSourceFile(mount.file, modText, ts.ScriptTarget.Latest, true);
+    const file = relative(backendDir, mount.file).split(sep).join("/");
+    const guards = routerMiddlewares(modSf);
     function visitMod(node) {
       if (
         ts.isCallExpression(node) &&
@@ -236,7 +338,9 @@ export function extractBackendRoutes(backendDir) {
           routes.push({
             method,
             path: fullPath,
-            middlewares: [...mount.middlewares, ...localMiddlewares],
+            file,
+            middlewares: [...mount.middlewares, ...guards, ...localMiddlewares],
+            ...((mount.conditional || isConditional(node)) && { conditional: true }),
           });
         }
       }
@@ -246,6 +350,13 @@ export function extractBackendRoutes(backendDir) {
   }
 
   return routes.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
+}
+
+/** A route `:param` segment accepts any one segment of a called path. */
+export function routeMatches(routeKey, callKey) {
+  const route = routeKey.split("/");
+  const call = callKey.split("/");
+  return route.length === call.length && route.every((segment, i) => segment === ":param" || segment === call[i]);
 }
 
 export function classifyCoverage(backendRoutes, frontendCalls) {
@@ -261,22 +372,19 @@ export function classifyCoverage(backendRoutes, frontendCalls) {
     frontendMap.get(key).push(c);
   }
 
-  const used = [];
-  const availableButUnused = [];
+  const callsByRoute = new Map();
   const calledButMissing = [];
-
-  for (const [key, r] of backendMap) {
-    if (frontendMap.has(key)) {
-      used.push({ route: r, calls: frontendMap.get(key) });
-    } else {
-      availableButUnused.push(r);
-    }
+  for (const [key, calls] of frontendMap) {
+    const routeKey = backendMap.has(key) ? key : [...backendMap.keys()].find((candidate) => routeMatches(candidate, key));
+    if (!routeKey) calledButMissing.push({ key, calls });
+    else callsByRoute.set(routeKey, [...(callsByRoute.get(routeKey) ?? []), ...calls]);
   }
 
-  for (const [key, calls] of frontendMap) {
-    if (!backendMap.has(key)) {
-      calledButMissing.push({ key, calls });
-    }
+  const used = [];
+  const availableButUnused = [];
+  for (const [key, r] of backendMap) {
+    if (callsByRoute.has(key)) used.push({ route: r, calls: callsByRoute.get(key) });
+    else availableButUnused.push(r);
   }
 
   return { used, availableButUnused, calledButMissing };
@@ -344,24 +452,58 @@ export function updateApiDocContent(existingDoc, generatedSection) {
   );
 }
 
+const readJson = (file) => JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+
+export function loadSnapshot(rootDir = ROOT) {
+  const file = join(rootDir, SNAPSHOT);
+  return existsSync(file) ? readJson(file) : null;
+}
+
+export const backendHead = (backendDir) =>
+  execFileSync("git", ["-C", backendDir, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+
+/** Records the scanned commit in docs/backend-ref.json, keeping the file's layout. */
+export function pinBackendCommit(rootDir, commit) {
+  const refPath = join(rootDir, "docs/backend-ref.json");
+  const ref = readFileSync(refPath, "utf8");
+  writeFileSync(refPath, ref.replace(/("commit"\s*:\s*)"[^"]*"/, `$1"${commit}"`));
+}
+
+export function writeRouteSnapshot(backendDir, rootDir = ROOT) {
+  const backendCommit = backendHead(backendDir);
+  const routes = extractBackendRoutes(backendDir);
+  const snapshot = { backendCommit, apiPrefix: API_PREFIX, routes };
+  writeFileSync(join(rootDir, SNAPSHOT), JSON.stringify(snapshot, null, 2) + "\n");
+  pinBackendCommit(rootDir, backendCommit);
+  return snapshot;
+}
+
 function parseCliArgs(argv) {
   let backendDir = null;
   let write = false;
+  let snapshot = false;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--backend" && argv[i + 1]) {
       backendDir = resolve(argv[++i]);
     } else if (argv[i] === "--write") {
       write = true;
+    } else if (argv[i] === "--snapshot") {
+      snapshot = true;
     }
   }
-  return { backendDir, write };
+  return { backendDir, write, snapshot };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const { backendDir, write } = parseCliArgs(process.argv.slice(2));
+  const { backendDir, write, snapshot } = parseCliArgs(process.argv.slice(2));
+  if (snapshot) {
+    if (!backendDir) throw new Error("--snapshot needs --backend <dir>");
+    const { routes, backendCommit } = writeRouteSnapshot(backendDir);
+    console.log(`Wrote ${routes.length} routes from backend ${backendCommit} to ${SNAPSHOT}.`);
+  }
   const backendRef = JSON.parse(readFileSync(join(ROOT, "docs/backend-ref.json"), "utf8"));
   const frontendCalls = extractFrontendCalls(ROOT);
-  const backendRoutes = backendDir ? extractBackendRoutes(backendDir) : null;
+  const backendRoutes = backendDir ? extractBackendRoutes(backendDir) : (loadSnapshot()?.routes ?? null);
   const generated = renderGeneratedSection({ backendRef, backendRoutes, frontendCalls });
   const apiDocPath = join(ROOT, "docs/api.md");
   const current = readFileSync(apiDocPath, "utf8");

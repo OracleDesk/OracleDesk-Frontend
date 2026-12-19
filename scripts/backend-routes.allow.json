@@ -1,0 +1,72 @@
+[
+  {
+    "key": "GET /auth/session",
+    "reason": "cookie session routes are not implemented in the backend",
+    "tracking": "#455"
+  },
+  {
+    "key": "POST /auth/logout",
+    "reason": "cookie session routes are not implemented in the backend",
+    "tracking": "#455"
+  },
+  {
+    "key": "POST /auth/upgrade",
+    "reason": "cookie session routes are not implemented in the backend",
+    "tracking": "#455"
+  },
+  {
+    "key": "GET /notifications/vapid-key",
+    "reason": "push notification routes are not implemented in the backend",
+    "tracking": "#468 (needs a backend issue)"
+  },
+  {
+    "key": "PUT /notifications/subscriptions",
+    "reason": "push notification routes are not implemented in the backend",
+    "tracking": "#468 (needs a backend issue)"
+  },
+  {
+    "key": "DELETE /notifications/subscriptions/:param",
+    "reason": "push notification routes are not implemented in the backend",
+    "tracking": "#468 (needs a backend issue)"
+  },
+  {
+    "key": "GET /notifications/subscriptions",
+    "reason": "push notification routes are not implemented in the backend",
+    "tracking": "#468 (needs a backend issue)"
+  },
+  {
+    "key": "GET /admin/chain/transactions",
+    "reason": "backend has the outbox controllers but admin.routes.ts does not mount them",
+    "tracking": "#468 (needs a backend issue)"
+  },
+  {
+    "key": "GET /admin/chain/transactions/:param",
+    "reason": "backend has the outbox controllers but admin.routes.ts does not mount them",
+    "tracking": "#468 (needs a backend issue)"
+  },
+  {
+    "key": "POST /admin/chain/transactions/:param/recover",
+    "reason": "backend has the outbox controllers but admin.routes.ts does not mount them",
+    "tracking": "#468 (needs a backend issue)"
+  },
+  {
+    "key": "POST /admin/chain/transactions/:param/rerun-handler",
+    "reason": "backend has the outbox controllers but admin.routes.ts does not mount them",
+    "tracking": "#468 (needs a backend issue)"
+  },
+  {
+    "key": "POST /admin/chain/transactions/:param/abandon",
+    "reason": "backend has the outbox controllers but admin.routes.ts does not mount them",
+    "tracking": "#468 (needs a backend issue)"
+  },
+  {
+    "key": "POST /admin/treasury/operations/prepare",
+    "reason": "the treasury prepare step is not implemented in the backend",
+    "tracking": "#468 (needs a backend issue)"
+  },
+  {
+    "key": "POST /telemetry/vitals",
+    "reason": "no vitals collector in the backend; off unless NEXT_PUBLIC_VITALS_ENABLED=1",
+    "tracking": "#468 (needs a backend issue)"
+  }
+]

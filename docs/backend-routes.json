@@ -1,0 +1,948 @@
+{
+  "backendCommit": "3a2a1b0411fde860341d86c8b7a71294ec8f6bb8",
+  "apiPrefix": "/api/v1",
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/account/devices",
+      "file": "src/routes/account.routes.ts",
+      "middlewares": [
+        "requireAuth"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/account/devices/:id",
+      "file": "src/routes/account.routes.ts",
+      "middlewares": [
+        "requireAuth"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/account/devices/:id",
+      "file": "src/routes/account.routes.ts",
+      "middlewares": [
+        "requireAuth"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/admins",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('admin.read')",
+        "requireStepUp"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/admin/admins/grant",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('admin.manage', { audit: false })",
+        "requireStepUp"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/admin/admins/revoke",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('admin.manage', { audit: false })",
+        "requireStepUp"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/agent-decisions",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('admin.read')"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/agent-decisions/cycles",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('admin.read')"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/agent-decisions/cycles/:cycleId",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('admin.read')"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/admin/agents/:agent/pause",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('agents.manage')"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/admin/agents/:agent/resume",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('agents.manage')"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/agents/controls",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('agents.manage')"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/agents/keys",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('agents.manage')"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/audit",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('admin.audit.read')",
+        "requireStepUp"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/chain/signing-keys",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('chain.signing_keys')",
+        "requireStepUp"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/admin/chain/signing-keys/:publicKey/retire",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('chain.signing_keys')",
+        "requireStepUp"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/admin/chain/signing-keys/register",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('chain.signing_keys')",
+        "requireStepUp"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/chain/spec-compat",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('admin.read')"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/crons/:job/runs",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('admin.read')"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/disputes",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('disputes.manage')"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/admin/disputes/:id/ack",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('disputes.manage')"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/admin/disputes/:id/cancel-tx",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('disputes.manage')"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/admin/disputes/:id/void-tx",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('disputes.manage')"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/execution-quality",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('admin.read')"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/fees",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('admin.read')"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/generation-runs",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('markets.generate')"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/admin/generation-runs",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('markets.generate')",
+        "requireStepUp"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/generation-runs/:id",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('markets.generate')"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/admin/generation-runs/:id/cancel",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('markets.generate')",
+        "requireStepUp"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/admin/generation-runs/:id/retry",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('markets.generate')",
+        "requireStepUp"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/llm/canary",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('admin.read')"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/admin/llm/canary/demotion",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('agents.manage')",
+        "requireStepUp"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/portfolio",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('admin.read')"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/portfolio/positions",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('admin.read')"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/admin/reconciliation/run",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('reconciliation.run')"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/reconciliation/runs",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('reconciliation.run')"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/reconciliation/runs/:id",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('reconciliation.run')"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/risk/portfolio",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('admin.read')"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/risk/portfolio/history",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('admin.read')"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/admin/risk/portfolio/run",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('agents.manage')",
+        "idempotent()"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/roles",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('admin.read')"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/status",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('admin.read')"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/trace-audit",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('trace_audit.run')"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/trace-audit/foreign-copies",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('admin.read')"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/admin/trace-audit/foreign-copies/:id/ack",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('admin.read')",
+        "requireStepUp"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/admin/trace-audit/run",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('trace_audit.run')"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/treasury",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('treasury.read')"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/treasury/operations",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('treasury.read')"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/admin/treasury/operations",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('treasury.operate')",
+        "requireStepUp"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/treasury/operations/:id",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('treasury.read')"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/admin/treasury/operations/:id/cancel",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('treasury.operate')",
+        "requireStepUp"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/admin/treasury/operations/:id/record",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('treasury.operate')",
+        "requireStepUp"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/admin/treasury/operations/:id/sep7",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('treasury.read')"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/admin/treasury/operations/:id/sep7",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('treasury.operate')",
+        "requireStepUp"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/admin/treasury/operations/:id/signatures",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('treasury.operate')",
+        "requireStepUp"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/admin/treasury/operations/:id/submit",
+      "file": "src/routes/admin.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('treasury.operate')",
+        "requireStepUp"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/agents/calibration",
+      "file": "src/routes/agents.routes.ts",
+      "middlewares": []
+    },
+    {
+      "method": "POST",
+      "path": "/agents/calibration/recompute",
+      "file": "src/routes/agents.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "requirePermission('calibration.recompute')"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/auth/challenge",
+      "file": "src/routes/auth.routes.ts",
+      "middlewares": [
+        "authLimiter"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/auth/challenge/pow",
+      "file": "src/routes/auth.routes.ts",
+      "middlewares": [
+        "authLimiter"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/auth/contract/challenge",
+      "file": "src/routes/auth.routes.ts",
+      "middlewares": [
+        "authLimiter"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/auth/contract/verify",
+      "file": "src/routes/auth.routes.ts",
+      "middlewares": [
+        "authLimiter"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/auth/refresh",
+      "file": "src/routes/auth.routes.ts",
+      "middlewares": [
+        "authLimiter",
+        "requireAuth"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/auth/verify",
+      "file": "src/routes/auth.routes.ts",
+      "middlewares": [
+        "authLimiter"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/leaderboard",
+      "file": "src/routes/leaderboard.routes.ts",
+      "middlewares": []
+    },
+    {
+      "method": "GET",
+      "path": "/markets",
+      "file": "src/routes/market.routes.ts",
+      "middlewares": []
+    },
+    {
+      "method": "GET",
+      "path": "/markets/:id",
+      "file": "src/routes/market.routes.ts",
+      "middlewares": []
+    },
+    {
+      "method": "GET",
+      "path": "/markets/:id/provenance",
+      "file": "src/routes/market.routes.ts",
+      "middlewares": [
+        "provenanceLimiter"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/markets/generate",
+      "file": "src/routes/market.routes.ts",
+      "middlewares": [
+        "generateLimiter",
+        "requireAuth",
+        "requirePermission('markets.generate')",
+        "idempotent({ required: true })"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/markets/generation-status/:jobId",
+      "file": "src/routes/market.routes.ts",
+      "middlewares": [
+        "requireAuth"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/markets/on-chain/:onChainMarketId",
+      "file": "src/routes/market.routes.ts",
+      "middlewares": []
+    },
+    {
+      "method": "GET",
+      "path": "/markets/on-chain/:onChainMarketId/provenance",
+      "file": "src/routes/market.routes.ts",
+      "middlewares": [
+        "provenanceLimiter"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/markets/on-chain/:onChainMarketId/state",
+      "file": "src/routes/market.routes.ts",
+      "middlewares": []
+    },
+    {
+      "method": "GET",
+      "path": "/oracle/markets/:marketId/resolution",
+      "file": "src/routes/oracle.routes.ts",
+      "middlewares": []
+    },
+    {
+      "method": "GET",
+      "path": "/portfolio",
+      "file": "src/routes/portfolio.routes.ts",
+      "middlewares": []
+    },
+    {
+      "method": "GET",
+      "path": "/portfolio/positions",
+      "file": "src/routes/portfolio.routes.ts",
+      "middlewares": []
+    },
+    {
+      "method": "GET",
+      "path": "/portfolio/stats",
+      "file": "src/routes/portfolio.routes.ts",
+      "middlewares": []
+    },
+    {
+      "method": "GET",
+      "path": "/reports",
+      "file": "src/routes/reports.routes.ts",
+      "middlewares": []
+    },
+    {
+      "method": "GET",
+      "path": "/reports/:date",
+      "file": "src/routes/reports.routes.ts",
+      "middlewares": []
+    },
+    {
+      "method": "GET",
+      "path": "/reports/latest",
+      "file": "src/routes/reports.routes.ts",
+      "middlewares": []
+    },
+    {
+      "method": "GET",
+      "path": "/schemas",
+      "file": "src/routes/schemas.routes.ts",
+      "middlewares": []
+    },
+    {
+      "method": "GET",
+      "path": "/schemas/:param",
+      "file": "src/routes/schemas.routes.ts",
+      "middlewares": []
+    },
+    {
+      "method": "GET",
+      "path": "/signer/markets",
+      "file": "src/routes/signer.routes.ts",
+      "middlewares": [
+        "signerLimiter"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/signer/markets/:marketId/attest/prepare",
+      "file": "src/routes/signer.routes.ts",
+      "middlewares": [
+        "signerLimiter"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/signer/markets/:marketId/attest/submit",
+      "file": "src/routes/signer.routes.ts",
+      "middlewares": [
+        "signerLimiter"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/signer/markets/:marketId/evidence",
+      "file": "src/routes/signer.routes.ts",
+      "middlewares": [
+        "signerLimiter"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/signer/markets/:marketId/evidence/:evidenceId/publish/prepare",
+      "file": "src/routes/signer.routes.ts",
+      "middlewares": [
+        "signerLimiter"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/signer/markets/:marketId/evidence/:evidenceId/publish/submit",
+      "file": "src/routes/signer.routes.ts",
+      "middlewares": [
+        "signerLimiter"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/signer/markets/:marketId/evidence/bundle",
+      "file": "src/routes/signer.routes.ts",
+      "middlewares": [
+        "signerLimiter"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/signer/markets/:marketId/progress",
+      "file": "src/routes/signer.routes.ts",
+      "middlewares": [
+        "signerLimiter"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/traces",
+      "file": "src/routes/trace.routes.ts",
+      "middlewares": []
+    },
+    {
+      "method": "GET",
+      "path": "/traces/:id",
+      "file": "src/routes/trace.routes.ts",
+      "middlewares": []
+    },
+    {
+      "method": "GET",
+      "path": "/traces/:id/key",
+      "file": "src/routes/trace.routes.ts",
+      "middlewares": [
+        "requireAuth"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/traces/:id/unlock",
+      "file": "src/routes/trace.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "idempotent()"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/traces/access/allowance",
+      "file": "src/routes/trace.routes.ts",
+      "middlewares": [
+        "requireAuth"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/traces/access/allowance",
+      "file": "src/routes/trace.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "idempotent()"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/traces/access/preauthorize",
+      "file": "src/routes/trace.routes.ts",
+      "middlewares": [
+        "requireAuth"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/traces/payment-intents",
+      "file": "src/routes/trace.routes.ts",
+      "middlewares": [
+        "requireAuth"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/traces/payment-intents/:id",
+      "file": "src/routes/trace.routes.ts",
+      "middlewares": [
+        "requireAuth"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/traces/payment-intents/:id/submit",
+      "file": "src/routes/trace.routes.ts",
+      "middlewares": [
+        "requireAuth"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/traces/payments",
+      "file": "src/routes/trace.routes.ts",
+      "middlewares": [
+        "requireAuth"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/traces/verify",
+      "file": "src/routes/trace.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "idempotent()"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/trade/copy",
+      "file": "src/routes/trade.routes.ts",
+      "middlewares": [
+        "requireAuth"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/trade/copy",
+      "file": "src/routes/trade.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "idempotent({ required: true })"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/trade/copy/:id",
+      "file": "src/routes/trade.routes.ts",
+      "middlewares": [
+        "requireAuth"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/trade/copy/:id/confirm",
+      "file": "src/routes/trade.routes.ts",
+      "middlewares": [
+        "requireAuth",
+        "idempotent()"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/trade/copy/quote",
+      "file": "src/routes/trade.routes.ts",
+      "middlewares": [
+        "requireAuth"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/trade/copy/summary",
+      "file": "src/routes/trade.routes.ts",
+      "middlewares": [
+        "requireAuth"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/wallets/:address/stats",
+      "file": "src/routes/leaderboard.routes.ts",
+      "middlewares": []
+    },
+    {
+      "method": "POST",
+      "path": "/x402/allowance/commit",
+      "file": "src/routes/x402-allowance.routes.ts",
+      "middlewares": [
+        "idempotent({ required: true })"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/x402/allowance/release",
+      "file": "src/routes/x402-allowance.routes.ts",
+      "middlewares": [
+        "idempotent({ required: true })"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/x402/allowance/reserve",
+      "file": "src/routes/x402-allowance.routes.ts",
+      "middlewares": [
+        "idempotent({ required: true })"
+      ]
+    }
+  ]
+}
