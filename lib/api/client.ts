@@ -265,6 +265,45 @@ interface ApiEnvelope<T> {
 
 type QueryParams = Record<string, string | number | boolean | null | undefined>;
 
+interface CachedResponse<T = unknown> { etag: string; data: T; meta?: unknown }
+const etagEntries = new Map<string, CachedResponse>();
+const MAX_ETAG_ENTRIES = 200;
+let etagHits = 0;
+let etagMisses = 0;
+
+function clearEtagCache() {
+  etagEntries.clear();
+}
+
+function canonicalUrl(url: string) {
+  const parsed = new URL(url);
+  parsed.searchParams.sort();
+  return parsed.toString();
+}
+
+function etagKey(url: string) {
+  // Include the active credential identity so optional-auth responses cannot
+  // cross between anonymous and signed-in sessions.
+  const storage = getBrowserStorage();
+  const token = storage?.getItem(TOKEN_KEY) ?? "anonymous";
+  const wallet = storage?.getItem(WALLET_KEY) ?? "";
+  return `${token}|${wallet} GET ${canonicalUrl(url)}`;
+}
+
+function cacheEtag(key: string, value: CachedResponse) {
+  etagEntries.delete(key);
+  etagEntries.set(key, value);
+  while (etagEntries.size > MAX_ETAG_ENTRIES) {
+    const first = etagEntries.keys().next().value;
+    if (first === undefined) break;
+    etagEntries.delete(first);
+  }
+}
+
+export function getEtagDiagnostics() {
+  return { etagHits, etagMisses, etagEntries: etagEntries.size };
+}
+
 export interface ApiResponse<T> {
   data: T;
   meta?: unknown;
@@ -295,6 +334,8 @@ const TOKEN_KEY = "oracledesk_token";
 const USER_ID_KEY = "oracledesk_user_id";
 const WALLET_KEY = "oracledesk_wallet";
 const SESSION_KEY = "oracledesk_session_id";
+export const IDENTITY_KEY = "oracledesk_identity_key";
+export const TOKEN_RECEIVED_AT_KEY = "oracledesk_token_received_at";
 const CSRF_COOKIE = "od_csrf";
 
 /** CSRF token for cookie mode, kept in memory and re-read from the cookie on load. */
@@ -408,11 +449,20 @@ export function getStoredSessionId() {
   return id;
 }
 
+export function getTokenReceivedAt(): number | null {
+  const storage = getBrowserStorage();
+  const raw = storage?.getItem(TOKEN_RECEIVED_AT_KEY);
+  if (!raw) return null;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : null;
+}
+
 export function storeAuthSession(session: {
   token?: string;
   userId: string;
   walletAddress: string;
   csrfToken?: string;
+  identityKey?: string;
 }) {
   const storage = getBrowserStorage();
   // The wallet address is a UI hint in cookie mode, never proof of a session.
@@ -420,16 +470,20 @@ export function storeAuthSession(session: {
   if (!storage?.getItem(SESSION_KEY)) {
     try { storage?.setItem(SESSION_KEY, crypto.randomUUID()); } catch { /* private mode */ }
   }
+  if (session.identityKey) storage?.setItem(IDENTITY_KEY, session.identityKey);
+  else storage?.removeItem(IDENTITY_KEY);
   // Never persist bearer JWTs in web storage.
   storage?.removeItem(TOKEN_KEY);
   storage?.removeItem(USER_ID_KEY);
   if (SESSION_MODE === "cookie") {
     confirmedSessionWallet = session.walletAddress;
+    storage?.removeItem(TOKEN_RECEIVED_AT_KEY);
     if (session.csrfToken) setCsrfToken(session.csrfToken);
   } else {
     bearerToken = session.token ?? null;
     bearerUserId = session.userId;
     bearerWallet = session.walletAddress;
+    storage?.setItem(TOKEN_RECEIVED_AT_KEY, String(Date.now()));
   }
   sessionListeners.forEach((listener) => listener());
 }
@@ -457,6 +511,7 @@ export function replaceToken(
   bearerToken = next.token;
   bearerUserId = next.userId;
   bearerWallet = next.walletAddress;
+  storage?.setItem(TOKEN_RECEIVED_AT_KEY, String(Date.now()));
   tokenRotatedListeners.forEach((listener) => listener());
   return true;
 }
@@ -469,14 +524,17 @@ export function getStoredSessionWallet() {
 
 export function getStoredIdentityKey() {
   const storage = getBrowserStorage();
-  return bearerToken ? bearerWallet ?? storage?.getItem(WALLET_KEY) : null;
+  return storage?.getItem(IDENTITY_KEY) ?? (bearerToken ? bearerWallet ?? storage?.getItem(WALLET_KEY) : null);
 }
 
 export function clearAuthSession() {
+  clearEtagCache();
   const storage = getBrowserStorage();
   storage?.removeItem(TOKEN_KEY);
   storage?.removeItem(USER_ID_KEY);
   storage?.removeItem(WALLET_KEY);
+  storage?.removeItem(IDENTITY_KEY);
+  storage?.removeItem(TOKEN_RECEIVED_AT_KEY);
   storage?.removeItem(SESSION_KEY);
   confirmedSessionWallet = null;
   csrfToken = null;
@@ -535,7 +593,7 @@ async function request<T>(
 
   let response: Response;
   try {
-    response = await fetch(buildUrl(path, params), {
+    response = await fetch(url, {
       ...init,
       credentials: SESSION_MODE === "cookie" ? "include" : "same-origin",
       signal: options.signal ?? init.signal,
@@ -555,6 +613,15 @@ async function request<T>(
       );
     }
     throw error;
+  }
+
+  if (conditional && response.status === 304) {
+    if (cached) {
+      etagHits += 1;
+      return { data: cached.data, meta: cached.meta };
+    }
+    if (!options.etagRetry) return request<T>(path, init, params, { ...options, etagRetry: true });
+    throw new ApiError({ code: "HTTP_304", message: "The server returned 304 without a cached response" }, 304);
   }
 
   const envelope = (await response.json().catch(() => null)) as ApiEnvelope<T> | null;

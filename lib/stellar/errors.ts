@@ -2,15 +2,26 @@ import { Errors as MarketCoreErrors } from "./generated/market-core";
 import { Errors as TreasuryErrors } from "./generated/treasury";
 import { Errors as ResolverErrors } from "./generated/resolver";
 import { Errors as ReasoningRegistryErrors } from "./generated/reasoning-registry";
-import { StrKey, contract as sdkContract } from "@stellar/stellar-sdk";
-import type { rpc } from "@stellar/stellar-sdk";
+import { StrKey } from "@stellar/stellar-sdk";
+import type { rpc, xdr } from "@stellar/stellar-sdk";
 import { CONTRACTS, NETWORK_LABEL } from "./config";
 import type { ErrorCode, DescribedErrorKind, ContractCode } from "@/lib/errors/codes";
 import { deployedSpecFingerprint, specErrorTable } from "./spec-errors";
 import { messageFor } from "@/lib/errors/messages";
+import { SAC_ERRORS } from "@/lib/errors/sac-errors";
 
 export type ContractName = "marketCore" | "treasury" | "resolver" | "reasoningRegistry";
-export type ErrorContract = ContractName | "usdc";
+/** "sac" is a Stellar Asset Contract other than USDC, such as an x402 payment asset. */
+export type ErrorContract = ContractName | "usdc" | "sac";
+
+export const KNOWN_SAC_IDS = new Set<string>([
+  CONTRACTS.usdc,
+  ...(process.env.NEXT_PUBLIC_X402_ALLOWED_ASSETS ?? "").split(",").map((id) => id.trim()).filter(Boolean),
+]);
+
+function isToken(contract: ErrorContract): contract is "usdc" | "sac" {
+  return contract === "usdc" || contract === "sac";
+}
 
 const TABLES: Record<ContractName, Record<number, { message: string }>> = {
   marketCore: MarketCoreErrors,
@@ -62,7 +73,7 @@ export type ErrorEvidence = "event" | "host-error" | "sdk-err" | "result-code" |
 
 export interface ErrorContext {
   /** Contract the call targeted; used when diagnostic events cannot attribute the error. */
-  contract?: ContractName;
+  contract?: ErrorContract;
   simulation?: { error?: string; events?: readonly unknown[] };
   errorResult?: unknown;
   deployedSpecFingerprint?: string;
@@ -85,6 +96,7 @@ export interface DescribedError {
 export interface TxDescribedError extends DescribedError {
   submission?: "try-again-later" | "duplicate" | "rejected-by-network" | "failed-on-chain" | "not-found-after-timeout";
   resultCode?: string; // e.g. "txBadSeq", "txInsufficientFee", "txFailed"
+  opResultCode?: string; // e.g. "invokeHostFunctionTrapped", "changeTrustLowReserve"
 }
 
 function textOf(err: unknown): string {
@@ -107,33 +119,10 @@ function safeJson(v: unknown): string {
   }
 }
 
-/** The wallet's or SDK's own words: unrelated fields of the thrown object are excluded. */
-function messageOf(err: unknown): string {
-  if (typeof err === "string") return err;
-  if (!err || typeof err !== "object") return "";
-  const { message, error } = err as { message?: unknown; error?: { message?: unknown } | null };
-  return [message, error?.message].filter((part) => typeof part === "string").join(" ");
-}
-
-/**
- * Recognises a binding's `Err` result whose message is exactly a name in the
- * called contract's table. Other tables are never searched: names repeat across
- * contracts, and an Err decoded by one binding belongs to that contract.
- */
-export function contractErrorFromErr(value: unknown, contract: ContractName): { code: number; name: string } | null {
-  let inner: unknown;
-  if (value instanceof sdkContract.Err) inner = value.unwrapErr();
-  // Duck-typed for an Err created by another bundle's copy of the SDK.
-  else if (value && typeof value === "object" && "error" in value && Object.keys(value).length === 1) inner = value.error;
-  const name = (inner as { message?: unknown } | null | undefined)?.message;
-  if (typeof name !== "string") return null;
-  const entry = Object.entries(TABLES[contract]).find(([, { message }]) => message === name);
-  return entry ? { code: Number(entry[0]), name } : null;
-}
-
-const USDC_KINDS: Record<number, "insufficient-balance" | "no-trustline"> = {
-  10: "insufficient-balance",
-  13: "no-trustline",
+/** Code strings that predate the full SAC table; dashboards are keyed on them. */
+const USDC_CODE_ALIASES: Record<number, string> = {
+  10: "USDCInsufficientBalance",
+  13: "USDCNoTrustline",
 };
 
 /** `name` of an SDK/wallet error, without relying on `instanceof` across bundles. */
@@ -217,13 +206,17 @@ export function contractNameFor(contractId: string): ErrorContract | null {
   for (const [name, id] of Object.entries(CONTRACTS)) {
     if (id === contractId) return name as ErrorContract;
   }
-  return null;
+  return KNOWN_SAC_IDS.has(contractId) ? "sac" : null;
 }
 
+/** Result code of a TransactionResult, looking through a fee-bump wrapper. */
 function resultCodeOf(errorResult: unknown): string | undefined {
   try {
-    const result = (errorResult as { result?: () => { switch?: () => { name: string } } })?.result?.();
-    return result?.switch?.().name;
+    const result = (errorResult as { result?: () => xdr.TransactionResultResult })?.result?.();
+    const code = result?.switch?.().name;
+    return code === "txFeeBumpInnerFailed" || code === "txFeeBumpInnerSuccess"
+      ? result!.innerResultPair().result().result().switch().name
+      : code;
   } catch {
     return undefined;
   }
@@ -249,20 +242,21 @@ function describeContractCode(
     }
     if (kind === "no-trustline") {
       return {
-        kind,
-        errorCode: "kind.no-trustline",
-        code: "USDCNoTrustline",
-        message: messageFor("kind.no-trustline"),
-        action: "enable-usdc",
+        kind: "contract",
+        errorCode: "kind.contract",
+        code: `USDCError${code}`,
+        message: `The USDC token contract rejected this (error ${code}).`,
         contract,
         evidence,
       };
     }
+    const errorCode: ContractCode = `contract.usdc.${entry.name}`;
     return {
-      kind: "contract",
-      errorCode: "kind.contract",
-      code: `USDCError${code}`,
-      message: `The USDC token contract rejected this (error ${code}).`,
+      kind: entry.kind,
+      errorCode,
+      code: USDC_CODE_ALIASES[code] ?? `USDC${entry.name}`,
+      message: messageFor(errorCode),
+      action: entry.action,
       contract,
       evidence,
     };
@@ -335,7 +329,7 @@ function contractErrorName(contract: ContractName, code: number, fingerprint?: s
 }
 
 /** Turns anything thrown by the SDK, a binding or a wallet into a message for the user. */
-export function describeError(err: unknown, ctxOrContract: ContractName | ErrorContext = "marketCore"): DescribedError {
+export function describeError(err: unknown, ctxOrContract: ErrorContract | ErrorContext = "marketCore"): DescribedError {
   if (err instanceof UserFacingError) return err.described;
   // A backend error is never a contract error, whatever its message says.
   const apiCode = (err as { errorCode?: unknown } | null | undefined)?.errorCode;
@@ -348,7 +342,7 @@ export function describeError(err: unknown, ctxOrContract: ContractName | ErrorC
     };
   }
   const ctx: ErrorContext = typeof ctxOrContract === "string" ? { contract: ctxOrContract } : ctxOrContract;
-  const contract: ContractName = ctx.contract ?? "marketCore";
+  const contract: ErrorContract = ctx.contract ?? "marketCore";
   const text = [textOf(err), ctx.simulation?.error ?? ""].filter(Boolean).join(" ").trim();
   const reported = `${messageOf(err)} ${ctx.simulation?.error ?? ""}`;
 
@@ -587,7 +581,7 @@ export function describeError(err: unknown, ctxOrContract: ContractName | ErrorC
  */
 export function describeSubmission(
   response: rpc.Api.SendTransactionResponse,
-  contract: ContractName = "marketCore",
+  contract: ErrorContract = "marketCore",
 ): TxDescribedError {
   if (response.status === "TRY_AGAIN_LATER") {
     return {
@@ -607,12 +601,7 @@ export function describeSubmission(
   }
 
   // ERROR case
-  let resultCode: string | undefined;
-  try {
-    resultCode = response.errorResult?.result().switch().name;
-  } catch {
-    // ignore
-  }
+  const resultCode = resultCodeOf(response.errorResult);
 
   if (resultCode === "txBadSeq") {
     return {
