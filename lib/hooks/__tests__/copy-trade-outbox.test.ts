@@ -13,7 +13,7 @@ describe("copy-trade outbox", () => {
     refreshOutbox(trader);
   });
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); refreshOutbox(trader); });
-  const deps = () => ({ now: Date.now, sessionId: "session-a", check: vi.fn().mockResolvedValue(buyCheck()), confirm: vi.fn().mockResolvedValue({}), assertCurrent: vi.fn() });
+  const deps = () => ({ now: Date.now, sessionId: "session-a", check: vi.fn().mockResolvedValue(buyCheck()), confirm: vi.fn().mockResolvedValue({ kind: "executed" }), fetchRow: vi.fn().mockResolvedValue(null), report: vi.fn(), assertCurrent: vi.fn() });
   it("uses capped exponential backoff across reloads", async () => {
     const d = deps(); d.check.mockResolvedValue({ kind: "not-found" }); let e = entry();
     for (let attempt = 0; attempt < 10; attempt++) {

@@ -62,6 +62,15 @@ const FRIENDLY: Record<string, string> = {
   Unauthorized: "Your wallet isn't allowed to do this.",
 };
 
+const WALLET_REJECTION =
+  /\b(user (rejected|declined|denied|cancell?ed)|(rejected|declined|cancell?ed) by (the )?user|request (was )?rejected|user closed)\b/i;
+/** SEP-43 wallet error code for "the user rejected this request". */
+const SEP43_USER_REJECTED = -4;
+const ARCHIVED = /\bEntryArchived\b|\barchived (ledger )?entr(y|ies)\b|expired.*footprint|footprint.*expired|\brestore some contract state\b/i;
+
+/** What a classification is based on; "text" is the weakest. */
+export type ErrorEvidence = "event" | "host-error" | "sdk-err" | "result-code" | "text";
+
 export interface ErrorContext {
   /** Contract the call targeted; used when diagnostic events cannot attribute the error. */
   contract?: ErrorContract;
@@ -81,6 +90,7 @@ export interface DescribedError {
   contractErrorNumber?: number;
   /** Contract the error was attributed to, when known. */
   contract?: ErrorContract;
+  evidence?: ErrorEvidence;
 }
 
 export interface TxDescribedError extends DescribedError {
@@ -119,7 +129,8 @@ const USDC_CODE_ALIASES: Record<number, string> = {
 function errorName(err: unknown): string {
   if (!err || typeof err !== "object") return "";
   const named = (err as { name?: unknown }).name;
-  if (typeof named === "string" && named) return named;
+  // The SDK's error classes leave `name` as "Error", so their class name is the signal.
+  if (typeof named === "string" && named && named !== "Error") return named;
   const ctor = (err as { constructor?: { name?: unknown } }).constructor;
   return typeof ctor?.name === "string" ? ctor.name : "";
 }
@@ -211,27 +222,32 @@ function resultCodeOf(errorResult: unknown): string | undefined {
   }
 }
 
-function describeContractCode(name: string | undefined, code: number, contract: ErrorContract): DescribedError {
-  if (contract === "sac") {
-    // Not USDC: neutral copy, and no USDC trustline action.
-    const entry = SAC_ERRORS[code];
-    return {
-      kind: entry?.kind ?? "contract",
-      errorCode: "kind.contract",
-      code: `TokenContractError${code}`,
-      message: `The token contract rejected this (error ${code}).`,
-      contract,
-    };
-  }
+function describeContractCode(
+  name: string | undefined,
+  code: number,
+  contract: ErrorContract,
+  evidence: ErrorEvidence,
+): DescribedError {
   if (contract === "usdc") {
-    const entry = SAC_ERRORS[code];
-    if (!entry) {
+    const kind = USDC_KINDS[code];
+    if (kind === "insufficient-balance") {
+      return {
+        kind,
+        errorCode: "kind.insufficient-balance",
+        code: "USDCInsufficientBalance",
+        message: messageFor("kind.insufficient-balance"),
+        contract,
+        evidence,
+      };
+    }
+    if (kind === "no-trustline") {
       return {
         kind: "contract",
         errorCode: "kind.contract",
         code: `USDCError${code}`,
         message: `The USDC token contract rejected this (error ${code}).`,
         contract,
+        evidence,
       };
     }
     const errorCode: ContractCode = `contract.usdc.${entry.name}`;
@@ -242,12 +258,13 @@ function describeContractCode(name: string | undefined, code: number, contract: 
       message: messageFor(errorCode),
       action: entry.action,
       contract,
+      evidence,
     };
   }
   if (name) {
     const errorCode: ContractCode = `contract.${contract as ContractName}.${name}`;
     const message = messageFor(errorCode);
-    return { kind: "contract", errorCode, code: name, message, contract };
+    return { kind: "contract", errorCode, code: name, message, contract, evidence };
   }
   return {
     kind: "contract",
@@ -255,6 +272,7 @@ function describeContractCode(name: string | undefined, code: number, contract: 
     code: `ContractError${code}`,
     message: `The contract rejected this (error ${code}).`,
     contract,
+    evidence,
   };
 }
 
@@ -313,15 +331,27 @@ function contractErrorName(contract: ContractName, code: number, fingerprint?: s
 /** Turns anything thrown by the SDK, a binding or a wallet into a message for the user. */
 export function describeError(err: unknown, ctxOrContract: ErrorContract | ErrorContext = "marketCore"): DescribedError {
   if (err instanceof UserFacingError) return err.described;
+  // A backend error is never a contract error, whatever its message says.
+  const apiCode = (err as { errorCode?: unknown } | null | undefined)?.errorCode;
+  if (typeof apiCode === "string" && apiCode.startsWith("api.")) {
+    return {
+      kind: apiCode === "api.BACKEND_UNREACHABLE" ? "network" : "unknown",
+      errorCode: apiCode as ErrorCode,
+      message: (err as Error).message,
+      evidence: "result-code",
+    };
+  }
   const ctx: ErrorContext = typeof ctxOrContract === "string" ? { contract: ctxOrContract } : ctxOrContract;
   const contract: ErrorContract = ctx.contract ?? "marketCore";
   const text = [textOf(err), ctx.simulation?.error ?? ""].filter(Boolean).join(" ").trim();
+  const reported = `${messageOf(err)} ${ctx.simulation?.error ?? ""}`;
 
   const resultCode = resultCodeOf(ctx.errorResult);
   if (resultCode === "txBadSeq") {
     return {
       kind: "stale-sequence",
       errorCode: "kind.stale-sequence",
+      evidence: "result-code",
       code: "txBadSeq",
       message: messageFor("kind.stale-sequence"),
     };
@@ -330,6 +360,7 @@ export function describeError(err: unknown, ctxOrContract: ErrorContract | Error
     return {
       kind: "expired",
       errorCode: "kind.expired",
+      evidence: "result-code",
       code: "tx_too_late",
       message: messageFor("kind.expired"),
     };
@@ -338,6 +369,7 @@ export function describeError(err: unknown, ctxOrContract: ErrorContract | Error
     return {
       kind: "submission",
       errorCode: "kind.submission",
+      evidence: "result-code",
       code: "txInsufficientFee",
       message: "The network fee bid was too low. Please try again with a higher fee.",
     };
@@ -346,6 +378,7 @@ export function describeError(err: unknown, ctxOrContract: ErrorContract | Error
     return {
       kind: "insufficient-xlm",
       errorCode: "kind.insufficient-xlm",
+      evidence: "result-code",
       code: "txInsufficientBalance",
       message: messageFor("kind.insufficient-xlm"),
     };
@@ -354,6 +387,7 @@ export function describeError(err: unknown, ctxOrContract: ErrorContract | Error
     return {
       kind: "bad-auth",
       errorCode: "kind.bad-auth",
+      evidence: "result-code",
       code: resultCode === "txBadAuthExtra" ? "tx_bad_auth_extra" : "tx_bad_auth",
       message: resultCode === "txBadAuthExtra"
         ? "This transaction has extra signatures the network doesn't expect. Remove unknown signatures and try again."
@@ -365,6 +399,7 @@ export function describeError(err: unknown, ctxOrContract: ErrorContract | Error
     return {
       kind: "stale-sequence",
       errorCode: "kind.stale-sequence",
+      evidence: "text",
       code: "txBadSeq",
       message: messageFor("kind.stale-sequence"),
     };
@@ -375,6 +410,7 @@ export function describeError(err: unknown, ctxOrContract: ErrorContract | Error
     return {
       kind: "bad-auth",
       errorCode: "kind.bad-auth",
+      evidence: "text",
       code: "tx_bad_auth_extra",
       message: "This transaction has extra signatures the network doesn't expect. Remove unknown signatures and try again.",
     };
@@ -383,6 +419,7 @@ export function describeError(err: unknown, ctxOrContract: ErrorContract | Error
     return {
       kind: "bad-auth",
       errorCode: "kind.bad-auth",
+      evidence: "text",
       code: "tx_bad_auth",
       message: messageFor("kind.bad-auth"),
     };
@@ -391,6 +428,7 @@ export function describeError(err: unknown, ctxOrContract: ErrorContract | Error
     return {
       kind: "expired",
       errorCode: "kind.expired",
+      evidence: "text",
       code: "tx_too_late",
       message: messageFor("kind.expired"),
     };
@@ -402,28 +440,28 @@ export function describeError(err: unknown, ctxOrContract: ErrorContract | Error
   // before falling back to text matching (SAC codes collide with market-core's).
   const attributed = contractErrorFromEvents(ctx.simulation?.events);
   if (attributed) {
-    // An unresolved id under a token call is some other asset, never labelled USDC.
-    const role: ErrorContract = contractNameFor(attributed.contractId) ?? (isToken(contract) ? "sac" : contract);
-    const name = isToken(role) ? undefined : contractErrorName(role, attributed.code, role === contract ? ctx.deployedSpecFingerprint : undefined);
-    return describeContractCode(name, attributed.code, role);
+    const role: ErrorContract = contractNameFor(attributed.contractId) ?? contract;
+    const name = role === "usdc" ? undefined : contractErrorName(role, attributed.code, role === contract ? ctx.deployedSpecFingerprint : undefined);
+    return describeContractCode(name, attributed.code, role, "event");
   }
 
-  // A token call's numbers mean SAC errors; decide before any market-core lookup.
-  const code = /Error\(Contract, #(\d+)\)/.exec(text);
-  if (code && isToken(contract)) return describeContractCode(undefined, Number(code[1]), contract);
+  const decoded = contractErrorFromErr(err, contract);
+  if (decoded) return describeContractCode(decoded.name, decoded.code, contract, "sdk-err");
 
-  if (/archived|restore|expired.*footprint|footprint.*expired/i.test(text)) {
+  if (ARCHIVED.test(reported)) {
     return {
       kind: "archived",
       errorCode: "kind.archived",
+      evidence: "text",
       code: "archived-entry",
       message: messageFor("kind.archived"),
     };
   }
-  if (/user (rejected|declined|denied)|rejected by (the )?user|request (was )?rejected|declined|cancell?ed by user|user closed/i.test(text)) {
+  if ((err as { code?: unknown } | null | undefined)?.code === SEP43_USER_REJECTED || WALLET_REJECTION.test(reported)) {
     return {
       kind: "rejected",
       errorCode: "kind.rejected",
+      evidence: "text",
       message: messageFor("kind.rejected"),
     };
   }
@@ -432,6 +470,7 @@ export function describeError(err: unknown, ctxOrContract: ErrorContract | Error
     return {
       kind: "disconnected",
       errorCode: "kind.disconnected",
+      evidence: "text",
       message: "Your mobile wallet session ended. Connect your mobile wallet again.",
     };
   }
@@ -440,6 +479,7 @@ export function describeError(err: unknown, ctxOrContract: ErrorContract | Error
     return {
       kind: "account-not-found",
       errorCode: "kind.account-not-found",
+      evidence: "text",
       message: messageFor("kind.account-not-found"),
     };
   }
@@ -447,6 +487,7 @@ export function describeError(err: unknown, ctxOrContract: ErrorContract | Error
     return {
       kind: "no-trustline",
       errorCode: "kind.no-trustline",
+      evidence: "text",
       message: messageFor("kind.no-trustline"),
       action: "enable-usdc",
     };
@@ -455,6 +496,7 @@ export function describeError(err: unknown, ctxOrContract: ErrorContract | Error
     return {
       kind: "insufficient-xlm",
       errorCode: "kind.insufficient-xlm",
+      evidence: "text",
       message: "Your account needs more spendable XLM to add the USDC trustline.",
     };
   }
@@ -462,6 +504,7 @@ export function describeError(err: unknown, ctxOrContract: ErrorContract | Error
     return {
       kind: "insufficient-balance",
       errorCode: "kind.insufficient-balance",
+      evidence: "text",
       message: messageFor("kind.insufficient-balance"),
     };
   }
@@ -469,6 +512,7 @@ export function describeError(err: unknown, ctxOrContract: ErrorContract | Error
     return {
       kind: "insufficient-xlm",
       errorCode: "kind.insufficient-xlm",
+      evidence: "text",
       message: messageFor("kind.insufficient-xlm"),
     };
   }
@@ -476,6 +520,7 @@ export function describeError(err: unknown, ctxOrContract: ErrorContract | Error
     return {
       kind: "wrong-network",
       errorCode: "kind.wrong-network",
+      evidence: "text",
       params: { network: NETWORK_LABEL },
       message: err.message,
     };
@@ -484,6 +529,7 @@ export function describeError(err: unknown, ctxOrContract: ErrorContract | Error
     return {
       kind: "wrong-network",
       errorCode: "kind.wrong-network",
+      evidence: "text",
       params: { network: NETWORK_LABEL },
       message: messageFor("kind.wrong-network", { network: NETWORK_LABEL }),
     };
@@ -494,40 +540,23 @@ export function describeError(err: unknown, ctxOrContract: ErrorContract | Error
     return {
       kind: "contract",
       errorCode: "kind.contract",
+      evidence: "host-error",
       code: "NotAdmin",
       message: "Only the contract admin can do this. Your wallet isn't the admin.",
     };
   }
 
-  // Token contracts have no binding table; they were handled above.
-  if (!isToken(contract)) {
-    if (code) {
-      const name = contractErrorName(contract, Number(code[1]), ctx.deployedSpecFingerprint);
-      return describeContractCode(name, Number(code[1]), contract);
-    }
-
-    // Bare-name matches: search caller's contract table first, then others, to avoid collisions.
-    const callerNames = Object.values(TABLES[contract]).map((e) => e.message);
-    const callerFound = callerNames.find((n) => new RegExp(`\\b${n}\\b`).test(text));
-    if (callerFound) {
-      return describeContractCode(callerFound, 0, contract);
-    }
-    const otherContracts = (["marketCore", "treasury", "resolver", "reasoningRegistry"] as const).filter(
-      (c) => c !== contract,
-    );
-    for (const other of otherContracts) {
-      const names = Object.values(TABLES[other]).map((e) => e.message);
-      const found = names.find((n) => new RegExp(`\\b${n}\\b`).test(text));
-      if (found) {
-        return describeContractCode(found, 0, other);
-      }
-    }
+  const code = /Error\(Contract, #(\d+)\)/.exec(text);
+  if (code) {
+    const name = contractErrorName(contract, Number(code[1]), ctx.deployedSpecFingerprint);
+    return describeContractCode(name, Number(code[1]), contract, "host-error");
   }
 
   if (/\b429\b|too many requests|rate.?limit/i.test(text)) {
     return {
       kind: "network",
       errorCode: "kind.network",
+      evidence: "text",
       code: "rate-limited",
       message: "The Stellar network is busy right now. Try again in a moment.",
     };
@@ -536,6 +565,7 @@ export function describeError(err: unknown, ctxOrContract: ErrorContract | Error
     return {
       kind: "network",
       errorCode: "kind.network",
+      evidence: "text",
       message: messageFor("kind.network"),
     };
   }
@@ -704,6 +734,7 @@ export interface ReportFields {
   kind?: string;
   code?: string;
   contract?: ContractName;
+  evidence?: ErrorEvidence;
   apiCode?: string;
   httpStatus?: number;
   /** Trace/request reference (issue #124) for grepping backend logs. */
@@ -712,7 +743,7 @@ export interface ReportFields {
 
 export function toReportFields(err: unknown): ReportFields {
   if (err instanceof UserFacingError) {
-    return { kind: err.described.kind, code: err.described.code, requestId: err.reference };
+    return { kind: err.described.kind, code: err.described.code, evidence: err.described.evidence, requestId: err.reference };
   }
   if (err && typeof err === "object") {
     const candidate = err as { name?: string; code?: unknown; status?: unknown; requestId?: unknown };

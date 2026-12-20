@@ -45,6 +45,33 @@ export const CopyTradeInitSchema = z.object({
   expiresAt: z.string().optional(),
 });
 
+export const COPY_TRADE_STATUSES = ["PENDING", "CONFIRMING", "EXECUTED", "FAILED", "CANCELLED", "EXPIRED"] as const;
+
+/** A copy-trade row. The confirm response is the bare row, so `market` may be absent. */
+export const CopyTradeRecordSchema = z.object({
+  id: z.string().uuid(),
+  traceId: z.string(),
+  marketId: z.string(),
+  direction: z.enum(["YES", "NO"]),
+  amountRaw: rawAmount.nullable(),
+  status: z.enum(COPY_TRADE_STATUSES),
+  txHash: z.string().regex(/^[a-f\d]{64}$/i).nullable(),
+  ledger: z.number().int().nullable(),
+  failureCode: z.string().nullable(),
+  expiresAt: z.string().nullable(),
+  confirmedAt: z.string().nullable(),
+  createdAt: z.string(),
+  market: z.object({ id: z.string(), onChainMarketId: u64Id.nullable() }).partial().nullish(),
+});
+
+export const CopyTradeListSchema = z.array(CopyTradeRecordSchema);
+
+/** 200 returns the row; 202 returns only the pending notice. */
+export const CopyTradeConfirmSchema = z.union([
+  CopyTradeRecordSchema,
+  z.object({ status: z.literal("CONFIRMING"), retryAfterSeconds: z.number().int().min(1).max(300) }),
+]);
+
 export const CopyTradeQuoteSchema = z.object({
   traceId: z.string(),
   marketId: z.string(),

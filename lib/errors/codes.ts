@@ -3,6 +3,7 @@ import { Errors as TreasuryErrors } from "@/lib/stellar/generated/treasury";
 import { Errors as ResolverErrors } from "@/lib/stellar/generated/resolver";
 import { Errors as ReasoningRegistryErrors } from "@/lib/stellar/generated/reasoning-registry";
 import type { ContractName } from "@/lib/stellar/errors";
+import { BACKEND_API_ERROR_CODES } from "./api-codes.generated";
 
 export const DESCRIBED_ERROR_KINDS = [
   "stale-sequence",
@@ -32,52 +33,8 @@ export type ContractCode = `contract.${ContractName | "usdc"}.${string}`;
 export type ApiCode = `api.${ApiErrorCode}`;
 
 export const API_ERROR_CODES = [
-  "ADMIN_OP_EXPIRED",
-  "ADMIN_OP_HASH_MISMATCH",
-  "ADMIN_OP_NOT_READY",
-  "ADMIN_OP_NOT_SIGNABLE",
-  "ALLOWANCE_DAILY_LIMIT",
-  "ALLOWANCE_PER_TRACE_LIMIT",
-  "CHAIN_ERROR",
-  "CHAIN_READ_FAILED",
-  "CHALLENGE_EXPIRED",
-  "CHALLENGE_NOT_FOUND",
-  "CHALLENGE_SIGNATURE_INVALID",
-  "FORBIDDEN",
-  "INVALID_ADDRESS",
-  "INVALID_ALLOWANCE",
-  "INVALID_CHALLENGE",
-  "INVALID_MARKET_ID",
-  "INVALID_TOKEN",
-  "IPFS_RETRIEVAL_FAILED",
-  "LAST_SUPER_ADMIN",
-  "MARKET_NOT_FOUND",
-  "MARKET_NOT_ON_CHAIN",
-  "NO_EDGE",
-  "ADMIN_NOT_FOUND",
-  "ROLE_NOT_FOUND",
-  "IDEMPOTENCY_IN_PROGRESS",
-  "IDEMPOTENCY_KEY_MISMATCH",
-  "PAYMENT_ALREADY_USED",
-  "PAYMENT_FAILED",
-  "PAYMENT_INSUFFICIENT",
-  "PAYMENT_NOT_FOUND",
-  "PAYMENT_WRONG_RECIPIENT",
-  "PAYMENT_WRONG_SENDER",
-  "PAYMENT_WRONG_TOKEN",
-  "PREFLIGHT_FAILED",
-  "RATE_LIMITED",
-  "SIMULATION_FAILED",
-  "STEP_UP_REQUIRED",
-  "TESTNET_ONLY",
-  "TOKEN_EXPIRED",
-  "TRACE_NOT_FOUND",
-  "TRACE_NOT_PUBLISHED",
-  "UNAUTHORIZED",
-  "UNSUPPORTED_ADMIN_KIND",
-  "VALIDATION_ERROR",
-  "TRACE_LOCKED",
-  "TRACE_NOT_TRUSTED",
+  ...BACKEND_API_ERROR_CODES,
+  // Raised by the frontend itself.
   "BACKEND_UNREACHABLE",
   "HTTP_UNKNOWN",
 ] as const;

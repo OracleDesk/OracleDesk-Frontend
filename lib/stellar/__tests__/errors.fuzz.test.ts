@@ -81,6 +81,17 @@ describe("describeError fuzz", () => {
     );
   });
 
+  it("never finds a contract error in dictionaries that merely mention table names", () => {
+    const name = fc.constantFrom("Paused", "Unauthorized", "Overflow", "InvalidAmount", "AlreadyClaimed");
+    const key = fc.string().filter((k) => k !== "error");
+    fc.assert(
+      fc.property(fc.dictionary(key, name), (obj) => {
+        expect(describeError(obj).kind).not.toBe("contract");
+      }),
+      { numRuns: 300 },
+    );
+  });
+
   it("never maps a SAC code through market-core's table", () => {
     fc.assert(
       fc.property(fc.integer({ min: 0, max: 30 }), (code) => {

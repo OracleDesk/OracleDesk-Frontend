@@ -4,7 +4,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useSyncExternalStore } from "react";
 import { useWallet } from "@/lib/contexts/WalletContext";
 import { useUserScope, useUserScopeStore, ScopeChangedError } from "@/lib/query/scope";
-import { initiateCopyTrade, confirmCopyTrade, getCopyTradeQuote } from "@/lib/api/trade";
+import { initiateCopyTrade, confirmCopyTrade, getCopyTrade, getCopyTradeQuote, listCopyTrades } from "@/lib/api/trade";
+import { getMarketByOnChainId } from "@/lib/api/markets";
 import { reportError } from "@/lib/observability/report";
 import { loadCopyEvidence, verifyCopyPayload } from "@/lib/stellar/copy-trade-verify";
 import { fetchVerifiedTrace } from "@/lib/stellar/verified-trace";
@@ -17,14 +18,25 @@ import { track } from "@/lib/observability/analytics";
 import type { Outcome } from "@/lib/observability/analytics-events";
 import { useBuy, type BuyParams, type PreparedBuy } from "./useStellar";
 import {
-  appendOutboxEntry, emptyOutbox, isTerminal, MAX_OUTBOX_ENTRIES, readOutbox, reconcileOutboxEntryCrossTab, refreshOutbox,
-  subscribeOutbox, updateOutbox, type OutboxEntry,
+  appendOutboxEntry, emptyOutbox, isTerminal, MAX_OUTBOX_ENTRIES, readOutbox, reconcileFromServer, reconcileOutboxEntryCrossTab, refreshOutbox,
+  subscribeOutbox, updateOutbox, withCopyTradeReconcileClaim, type OutboxEntry,
 } from "@/lib/copy-trade/outbox";
 
 export { verifyCopyBuy } from "@/lib/copy-trade/outbox";
 const inFlight = new Set<string>();
 /** Copy trade ids already reported (one `copy_trade_completed` per trade). */
 const reportedCompletions = new Set<string>();
+/** `address:sessionId` pairs whose server history has been merged. */
+const syncedSessions = new Set<string>();
+
+async function isKnownMarket(marketId: string, onChainMarketId: string): Promise<boolean> {
+  try {
+    return (await getMarketByOnChainId(onChainMarketId)).id === marketId;
+  } catch (error) {
+    if ((error as { status?: number }).status === 404) return false;
+    throw error;
+  }
+}
 
 /**
  * Issue #125: exactly one `copy_trade_completed` per copy trade id — a failure
@@ -72,14 +84,16 @@ export function useCopyTradeReconciler() {
             sessionId: scope.sessionId,
             check: checkTransaction,
             confirm: async (copyTradeId, hash) => {
-              const confirmed = await confirmCopyTrade(copyTradeId, hash, { expectScope: scope, signal: ticket?.signal });
+              const outcome = await confirmCopyTrade(copyTradeId, hash, { expectScope: scope, signal: ticket?.signal });
               // Issue #125: the backend recorded it — the one completion event
               // for this trade. Failures are reported by `run()`'s catch (first
               // outcome wins, deduped by copyTradeId); a failed confirm is
               // retried by this reconciler and is not a trade outcome.
-              reportCompletion(copyTradeId, "success", true);
-              return confirmed;
+              if (outcome.kind === "executed") reportCompletion(copyTradeId, "success", true);
+              return outcome;
             },
+            fetchRow: (copyTradeId) => getCopyTrade(copyTradeId, { expectScope: scope, signal: ticket?.signal }),
+            report: (error) => reportError(error, { feature: "copy-trade" }),
             assertCurrent: () => { ticket?.assertCurrent(); },
           });
         } catch (error) {
@@ -102,6 +116,22 @@ export function useCopyTradeReconciler() {
     document.addEventListener("visibilitychange", wake); window.addEventListener("storage", onStorage);
     return () => { live = false; clearInterval(timer); clearTimeout(first); off(); document.removeEventListener("visibilitychange", wake); window.removeEventListener("storage", onStorage); };
   }, [address, scope, store, isWrongNetwork, rpcNetwork.status]);
+
+  // Restores in-flight copies from the backend, once per sign-in and in one tab.
+  useEffect(() => {
+    if (!address || !scope.sessionId || isWrongNetwork || rpcNetwork.status === "mismatch") return;
+    const key = `${address}:${scope.sessionId}`;
+    if (syncedSessions.has(key)) return;
+    syncedSessions.add(key);
+    void withCopyTradeReconcileClaim(address, "server-sync", () => reconcileFromServer(address, {
+      list: (params) => listCopyTrades(params, { expectScope: scope }),
+      isKnownMarket,
+      now: Date.now,
+    })).catch((error) => {
+      syncedSessions.delete(key);
+      if (!(error instanceof ScopeChangedError)) reportError(error, { feature: "copy-trade" });
+    });
+  }, [address, scope, isWrongNetwork, rpcNetwork.status]);
 }
 
 export function useCopyTrade() {

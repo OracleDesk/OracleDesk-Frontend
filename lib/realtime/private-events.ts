@@ -17,7 +17,8 @@
 
 import { NETWORK_PASSPHRASE } from "@/lib/stellar/config";
 import { checkTransaction } from "@/lib/stellar/tx-lifecycle";
-import { confirmCopyTrade } from "@/lib/api/trade";
+import { confirmCopyTrade, getCopyTrade } from "@/lib/api/trade";
+import { reportError } from "@/lib/observability/report";
 import { listPending } from "@/lib/payments/pending";
 import { verifyPendingPayment, type VerifyResult } from "@/lib/payments/verify";
 import {
@@ -189,6 +190,8 @@ async function handleCopyTradeConfirmedHint(
       confirm:
         deps.confirmCopy ??
         ((id, hash) => confirmCopyTrade(id, hash, { expectScope: deps.scope, signal: deps.ticket.signal })),
+      fetchRow: (id) => getCopyTrade(id, { expectScope: deps.scope, signal: deps.ticket.signal }),
+      report: (error) => reportError(error, { feature: "copy-trade" }),
       assertCurrent: () => deps.ticket.assertCurrent(),
     },
     { forceImmediate: true },

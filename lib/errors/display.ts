@@ -1,6 +1,6 @@
 import { messageFor } from "./messages";
 import { describeError, UserFacingError } from "@/lib/stellar/errors";
-import { ApiError } from "@/lib/api/client";
+import { ApiError, apiMessageParams } from "@/lib/api/client";
 
 /**
  * Returns a stable, localized, user-appropriate error message for any error.
@@ -16,12 +16,7 @@ export function userMessage(err: unknown): string {
   }
 
   if (err instanceof ApiError) {
-    const params: Record<string, string | number> =
-      typeof err.details === "object" && err.details ? { ...(err.details as Record<string, string | number>) } : {};
-    if (err.retryAfterSeconds !== undefined && params.seconds === undefined) {
-      params.seconds = err.retryAfterSeconds;
-    }
-    return messageFor(err.errorCode, params);
+    return messageFor(err.errorCode, apiMessageParams(err.errorCode, err.details, err.retryAfterSeconds));
   }
 
   // Duck typing for errors crossing boundaries
@@ -35,12 +30,8 @@ export function userMessage(err: unknown): string {
       if (desc.message) return desc.message;
     }
     if (obj.name === "ApiError" && typeof obj.errorCode === "string") {
-      const params: Record<string, string | number> =
-        typeof obj.details === "object" && obj.details ? { ...(obj.details as Record<string, string | number>) } : {};
-      if (typeof obj.retryAfterSeconds === "number" && params.seconds === undefined) {
-        params.seconds = obj.retryAfterSeconds;
-      }
-      return messageFor(obj.errorCode, params);
+      const retryAfter = typeof obj.retryAfterSeconds === "number" ? obj.retryAfterSeconds : undefined;
+      return messageFor(obj.errorCode, apiMessageParams(obj.errorCode, obj.details, retryAfter));
     }
   }
 
