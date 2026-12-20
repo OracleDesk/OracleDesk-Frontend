@@ -1,0 +1,6 @@
+{
+  "repository": "OracleDesk/OracleDesk-Backend",
+  "commit": "3a2a1b0411fde860341d86c8b7a71294ec8f6bb8",
+  "apiPrefix": "/api/v1",
+  "note": "After changing this commit, refresh the contract snapshot with scripts/sync-api-contract.mjs --backend."
+}

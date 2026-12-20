@@ -1,0 +1,7 @@
+{
+  "/": { "firstLoadKb": 350 },
+  "/markets": { "firstLoadKb": 400 },
+  "/portfolio": { "firstLoadKb": 450 },
+  "/copy-trade": { "firstLoadKb": 450 },
+  "/admin/agents": { "firstLoadKb": 450 }
+}

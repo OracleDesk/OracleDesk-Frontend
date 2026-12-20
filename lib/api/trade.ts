@@ -1,4 +1,7 @@
-import { apiClient } from "./client";
+import { apiClient, apiPath, type ApiRequestOptions } from "./client";
+import { assertValid, parseTxHash, parseUuid } from "@/lib/validation/ids";
+import type { z } from "zod";
+import { CopyTradeInitSchema, CopyTradeQuoteSchema } from "./schemas";
 
 /** What the wallet must sign to copy a trace: market_core.buy. */
 export interface CopyTradePayload {
@@ -7,6 +10,7 @@ export interface CopyTradePayload {
   outcome: "Yes" | "No";
   collateralInRaw: string;
   userWallet: string;
+  userWalletMuxed?: string | null;
   traceReference: string | null;
 }
 
@@ -29,20 +33,34 @@ export interface CopyTradeRecord {
   txHash?: string | null;
 }
 
-export async function initiateCopyTrade(params: InitiateCopyTradeParams) {
+export type CopyTradeQuote = z.infer<typeof CopyTradeQuoteSchema>;
+
+export async function getCopyTradeQuote(traceId: string, amountRaw: string, options?: ApiRequestOptions) {
+  const { data } = await apiClient.get<CopyTradeQuote>(
+    "/trade/copy/quote", { traceId, amountRaw }, { ...options, schema: CopyTradeQuoteSchema },
+  );
+  return data;
+}
+
+export async function initiateCopyTrade(params: InitiateCopyTradeParams, options?: ApiRequestOptions) {
+  const idempotencyKey = options?.idempotencyKey ?? crypto.randomUUID();
   const { data } = await apiClient.post<{
     copyTradeId: string;
     transactionPayload: CopyTradePayload;
     instructions: string;
-  }>("/trade/copy", params);
+  }>("/trade/copy", params, { "Idempotency-Key": idempotencyKey }, { ...options, schema: CopyTradeInitSchema });
 
   return data;
 }
 
-export async function confirmCopyTrade(id: string, txHash: string) {
-  const { data } = await apiClient.patch<CopyTradeRecord>(`/trade/copy/${id}/confirm`, {
-    txHash,
-  });
+export async function confirmCopyTrade(id: string, txHash: string, options?: ApiRequestOptions) {
+  const copyTradeId = assertValid(parseUuid(id), "copy trade id");
+  const hash = assertValid(parseTxHash(txHash), "transaction hash");
+  // Deterministic idempotency key so duplicate confirms across tabs or retries are harmless.
+  const idempotencyKey = `copy-confirm:${copyTradeId}:${hash.toLowerCase()}`;
+  const { data } = await apiClient.patch<CopyTradeRecord>(apiPath`/trade/copy/${copyTradeId}/confirm`, {
+    txHash: hash,
+  }, { "Idempotency-Key": idempotencyKey }, options);
 
   return data;
 }
