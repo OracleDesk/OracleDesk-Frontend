@@ -565,3 +565,6 @@ Every call in the frontend's `lib/api/*.ts` and where it lands:
 | `getPaymentEvents` | `GET /traces/payments` |
 | `getResolution` | `GET /oracle/markets/:marketId/resolution` |
 | per-trace unlock | x402 `GET {X402_URL}/traces/:onChainTraceId` |
+# Conditional requests
+
+Market lists, market details (including on-chain lookup), and trace lists and details use an in-memory, scope-keyed ETag cache. The client sends the exact `ETag` value in `If-None-Match`, uses `cache: "no-store"`, and returns the previously parsed response unchanged on `304`. Entries are isolated by the stored session token and wallet, cleared when a session is stored or cleared, and limited to 200 least-recently-used entries. Requests without a cached body retry once without a validator if they receive `304`. `getEtagDiagnostics()` exposes hit, miss, and entry counts.

@@ -78,17 +78,17 @@ export interface ListMarketsParams {
 }
 
 export async function listMarkets(params: ListMarketsParams = {}) {
-  const { data, meta } = await apiClient.get<Market[]>("/markets", { ...params });
+  const { data, meta } = await apiClient.get<Market[]>("/markets", { ...params }, { conditional: true });
   return { markets: data, meta: meta as PaginationMeta | undefined };
 }
 
 export async function getMarket(id: string) {
-  const { data } = await apiClient.get<MarketDetail>(`/markets/${id}`);
+  const { data } = await apiClient.get<MarketDetail>(`/markets/${id}`, undefined, { conditional: true });
   return data;
 }
 
 export async function getMarketByOnChainId(onChainMarketId: string) {
-  const { data } = await apiClient.get<MarketDetail>(`/markets/on-chain/${onChainMarketId}`);
+  const { data } = await apiClient.get<MarketDetail>(`/markets/on-chain/${onChainMarketId}`, undefined, { conditional: true });
   return data;
 }
 
