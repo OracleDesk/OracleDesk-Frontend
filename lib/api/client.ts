@@ -32,6 +32,47 @@ export interface ApiResponse<T> {
   meta?: unknown;
 }
 
+export interface ApiRequestOptions {
+  /** Use the in-memory, session-scoped ETag cache for this GET. */
+  conditional?: boolean;
+}
+
+interface CachedResponse<T> extends ApiResponse<T> {
+  etag: string;
+  storedAt: number;
+}
+
+/** Small LRU for validated GET responses. Cache keys never contain bearer tokens. */
+export class EtagCache {
+  private readonly entries = new Map<string, CachedResponse<unknown>>();
+  hits = 0;
+  misses = 0;
+  generation = 0;
+
+  get<T>(key: string) {
+    const entry = this.entries.get(key) as CachedResponse<T> | undefined;
+    if (!entry) return undefined;
+    this.entries.delete(key);
+    this.entries.set(key, entry);
+    return entry;
+  }
+
+  set<T>(key: string, entry: CachedResponse<T>) {
+    this.entries.delete(key);
+    this.entries.set(key, entry);
+    while (this.entries.size > 200) this.entries.delete(this.entries.keys().next().value!);
+  }
+
+  clear() {
+    this.entries.clear();
+    this.generation += 1;
+  }
+
+  stats() { return { etagHits: this.hits, etagMisses: this.misses, size: this.entries.size }; }
+}
+
+export const etagCache = new EtagCache();
+
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "https://oracledesk-backend.onrender.com/api/v1";
 const TOKEN_KEY = "oracledesk_token";
 const USER_ID_KEY = "oracledesk_user_id";
@@ -61,6 +102,7 @@ export function getStoredToken() {
 
 export function storeAuthSession(session: { token: string; userId: string; walletAddress: string }) {
   const storage = getBrowserStorage();
+  etagCache.clear();
   storage?.setItem(TOKEN_KEY, session.token);
   storage?.setItem(USER_ID_KEY, session.userId);
   storage?.setItem(WALLET_KEY, session.walletAddress);
@@ -74,6 +116,7 @@ export function getStoredSessionWallet() {
 
 export function clearAuthSession() {
   const storage = getBrowserStorage();
+  etagCache.clear();
   storage?.removeItem(TOKEN_KEY);
   storage?.removeItem(USER_ID_KEY);
   storage?.removeItem(WALLET_KEY);
@@ -83,9 +126,22 @@ async function request<T>(
   path: string,
   init: RequestInit = {},
   params?: QueryParams,
+  options: ApiRequestOptions & { etagRetry?: boolean } = {},
 ): Promise<ApiResponse<T>> {
   const token = getStoredToken();
   const headers = new Headers(init.headers);
+  const conditional = options.conditional === true && (init.method ?? "GET").toUpperCase() === "GET";
+  const url = buildUrl(path, params);
+  const canonicalUrl = (() => {
+    const parsed = new URL(url);
+    parsed.searchParams.sort();
+    return parsed.toString();
+  })();
+  const scope = token ? `auth:${getBrowserStorage()?.getItem(USER_ID_KEY) ?? getBrowserStorage()?.getItem(WALLET_KEY) ?? "session"}` : "anonymous";
+  const cacheKey = `${scope} GET ${canonicalUrl}`;
+  const cached = conditional ? etagCache.get<T>(cacheKey) : undefined;
+  const cacheGeneration = etagCache.generation;
+  if (cached && !options.etagRetry) headers.set("If-None-Match", cached.etag);
 
   if (!headers.has("Content-Type") && init.body) {
     headers.set("Content-Type", "application/json");
@@ -97,8 +153,9 @@ async function request<T>(
 
   let response: Response;
   try {
-    response = await fetch(buildUrl(path, params), {
+    response = await fetch(url, {
       ...init,
+      ...(conditional ? { cache: "no-store" as RequestCache } : {}),
       headers,
     });
   } catch (error) {
@@ -113,6 +170,19 @@ async function request<T>(
       );
     }
     throw error;
+  }
+
+  if (conditional && cacheGeneration !== etagCache.generation) {
+    throw new ApiError({ code: "SESSION_CHANGED", message: "Your session changed while the request was in progress." }, 0);
+  }
+
+  if (conditional && response.status === 304) {
+    if (cached) {
+      etagCache.hits += 1;
+      return { data: cached.data, meta: cached.meta };
+    }
+    if (!options.etagRetry) return request<T>(path, init, params, { ...options, etagRetry: true });
+    throw new ApiError({ code: "INVALID_RESPONSE", message: "The API returned 304 without a cached response." }, 304);
   }
 
   const envelope = (await response.json().catch(() => null)) as ApiEnvelope<T> | null;
@@ -132,15 +202,21 @@ async function request<T>(
     );
   }
 
-  return {
+  const result = {
     data: envelope?.data as T,
     meta: envelope?.meta,
   };
+  const etag = conditional && response.status === 200 ? response.headers.get("ETag") : null;
+  if (etag) {
+    etagCache.misses += 1;
+    etagCache.set(cacheKey, { ...result, etag, storedAt: Date.now() });
+  }
+  return result;
 }
 
 export const apiClient = {
-  get<T>(path: string, params?: QueryParams) {
-    return request<T>(path, { method: "GET" }, params);
+  get<T>(path: string, params?: QueryParams, options?: ApiRequestOptions) {
+    return request<T>(path, { method: "GET" }, params, options);
   },
 
   post<T>(path: string, body?: unknown) {

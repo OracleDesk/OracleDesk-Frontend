@@ -67,12 +67,12 @@ export interface SpendingAllowance {
 }
 
 export async function listTraces(params: ListTracesParams = {}) {
-  const { data, meta } = await apiClient.get<ReasoningTrace[]>("/traces", { ...params });
+  const { data, meta } = await apiClient.get<ReasoningTrace[]>("/traces", { ...params }, { conditional: true });
   return { traces: data, meta };
 }
 
 export async function getTrace(id: string) {
-  const { data } = await apiClient.get<ReasoningTrace>(`/traces/${id}`);
+  const { data } = await apiClient.get<ReasoningTrace>(`/traces/${id}`, undefined, { conditional: true });
   return data;
 }
 

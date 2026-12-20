@@ -76,6 +76,16 @@ removes the enum value. `settlementCurrency` stays in responses (always
 
 ## Endpoints
 
+### Conditional reads
+
+The frontend opts into conditional requests for `GET /markets`, market detail
+by UUID or on-chain id, `GET /traces`, and trace detail. It sends the server's
+ETag back byte-for-byte with `If-None-Match`; a `304` reuses the previously
+parsed response from an in-memory cache. The browser cache is bypassed for
+these requests so application data and validators stay in sync. Entries are
+scoped separately for anonymous and signed-in sessions and are cleared on
+sign-in, session replacement, or sign-out. Other routes do not use this cache.
+
 ### Health
 
 `GET /health` → `{ status: "healthy", uptime: number }`
