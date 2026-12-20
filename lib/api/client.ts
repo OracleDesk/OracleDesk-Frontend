@@ -235,6 +235,45 @@ interface ApiEnvelope<T> {
 
 type QueryParams = Record<string, string | number | boolean | null | undefined>;
 
+interface CachedResponse<T = unknown> { etag: string; data: T; meta?: unknown }
+const etagEntries = new Map<string, CachedResponse>();
+const MAX_ETAG_ENTRIES = 200;
+let etagHits = 0;
+let etagMisses = 0;
+
+function clearEtagCache() {
+  etagEntries.clear();
+}
+
+function canonicalUrl(url: string) {
+  const parsed = new URL(url);
+  parsed.searchParams.sort();
+  return parsed.toString();
+}
+
+function etagKey(url: string) {
+  // Include the active credential identity so optional-auth responses cannot
+  // cross between anonymous and signed-in sessions.
+  const storage = getBrowserStorage();
+  const token = storage?.getItem(TOKEN_KEY) ?? "anonymous";
+  const wallet = storage?.getItem(WALLET_KEY) ?? "";
+  return `${token}|${wallet} GET ${canonicalUrl(url)}`;
+}
+
+function cacheEtag(key: string, value: CachedResponse) {
+  etagEntries.delete(key);
+  etagEntries.set(key, value);
+  while (etagEntries.size > MAX_ETAG_ENTRIES) {
+    const first = etagEntries.keys().next().value;
+    if (first === undefined) break;
+    etagEntries.delete(first);
+  }
+}
+
+export function getEtagDiagnostics() {
+  return { etagHits, etagMisses, etagEntries: etagEntries.size };
+}
+
 export interface ApiResponse<T> {
   data: T;
   meta?: unknown;
@@ -459,6 +498,7 @@ export function getStoredIdentityKey() {
 }
 
 export function clearAuthSession() {
+  clearEtagCache();
   const storage = getBrowserStorage();
   storage?.removeItem(TOKEN_KEY);
   storage?.removeItem(USER_ID_KEY);
@@ -523,7 +563,7 @@ async function request<T>(
 
   let response: Response;
   try {
-    response = await fetch(buildUrl(path, params), {
+    response = await fetch(url, {
       ...init,
       credentials: SESSION_MODE === "cookie" ? "include" : "same-origin",
       signal: options.signal ?? init.signal,
@@ -543,6 +583,15 @@ async function request<T>(
       );
     }
     throw error;
+  }
+
+  if (conditional && response.status === 304) {
+    if (cached) {
+      etagHits += 1;
+      return { data: cached.data, meta: cached.meta };
+    }
+    if (!options.etagRetry) return request<T>(path, init, params, { ...options, etagRetry: true });
+    throw new ApiError({ code: "HTTP_304", message: "The server returned 304 without a cached response" }, 304);
   }
 
   const envelope = (await response.json().catch(() => null)) as ApiEnvelope<T> | null;
