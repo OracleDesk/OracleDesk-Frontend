@@ -1,5 +1,6 @@
 import type { rpc } from "@stellar/stellar-sdk";
 import type { ErrorContract } from "./errors";
+import { sha256HexOf } from "./sha256";
 import { describeFailedTransaction } from "./tx-failure";
 
 const TRACKED_KINDS = [
@@ -28,18 +29,40 @@ export interface TrackedTx {
   mayNotHaveBeenSent?: boolean;
   error?: { kind: string; message: string; code?: string; resultCode?: string; opResultCode?: string };
   followUp?: { type: "unlock-daily-pass"; traceId: string; amountRaw: string };
+  /** In-memory only: true when persisting this record to browser storage failed. */
+  unsaved?: boolean;
 }
 
 export const STORAGE_KEY = "oracledesk_pending_txs";
+export const TRACKER_V2_PREFIX = "oracledesk_pending_txs:v2:";
 export const TX_POLL_INTERVAL_MS = 3_000;
 export const TX_POLL_LEASE_MS = 8_000;
 export const TX_POLL_SETTLE_MS = 30;
 const TX_POLL_LOCK_PREFIX = "oracledesk-tx-poll:";
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 
-/** Storage key scoped to a single wallet address so pending records never leak across accounts. */
+export type PersistFailureReason = "quota" | "unavailable" | "serialize";
+
+export type PersistResult =
+  | { ok: true }
+  | { ok: false; reason: PersistFailureReason; error?: unknown };
+
+/**
+ * Legacy v1 storage key helper.
+ * @deprecated Use `trackerKey(networkPassphrase, holder)` instead. Kept only for legacy migration.
+ */
 export function storageKeyForHolder(holder?: string | null): string {
   return holder ? `${STORAGE_KEY}:${holder}` : STORAGE_KEY;
+}
+
+/** First 16 lowercase hex characters of the passphrase's SHA-256 digest. */
+export function passphraseTag(passphrase: string): string {
+  return sha256HexOf([new TextEncoder().encode(passphrase)]).slice(0, 16);
+}
+
+/** Network- and holder-scoped v2 storage key. */
+export function trackerKey(networkPassphrase: string, holder: string): string {
+  return `${TRACKER_V2_PREFIX}${passphraseTag(networkPassphrase)}:${holder}`;
 }
 
 /** Computes the query keys to invalidate when a trade confirms. */
@@ -91,47 +114,128 @@ export function isValidRecord(item: unknown, currentNetworkPassphrase: string, n
   return true;
 }
 
-/** Safely reads records from storage, filtering out stale/invalid entries and enforcing holder scope when given. */
+function safeGet(storage: Storage, key: string): string | null {
+  try {
+    return storage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeRemove(storage: Storage, key: string): void {
+  try {
+    storage.removeItem(key);
+  } catch {
+    // ignore storage error
+  }
+}
+
+function parseList(raw: string | null): unknown[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function isQuotaError(error: unknown): boolean {
+  if (typeof DOMException === "undefined" || !(error instanceof DOMException)) return false;
+  return error.name === "QuotaExceededError" || error.name === "NS_ERROR_DOM_QUOTA_REACHED" || error.code === 22;
+}
+
+/**
+ * One-time crash-safe migration from legacy `oracledesk_pending_txs:<holder>` into
+ * per-network v2 keys. Deletes the legacy key only after every per-network write succeeds.
+ */
+function migrateLegacy(storage: Storage, holder: string, now: number): void {
+  if (safeGet(storage, STORAGE_KEY) !== null) {
+    safeRemove(storage, STORAGE_KEY);
+  }
+
+  const legacyKey = storageKeyForHolder(holder);
+  const raw = safeGet(storage, legacyKey);
+  if (raw === null) return;
+
+  const byNet = new Map<string, TrackedTx[]>();
+  for (const item of parseList(raw)) {
+    if (!item || typeof item !== "object") continue;
+    const candidate = item as Partial<TrackedTx>;
+    if (typeof candidate.networkPassphrase !== "string" || !candidate.networkPassphrase) continue;
+    if (!isValidRecord(item, candidate.networkPassphrase, now) || item.holder !== holder) continue;
+    const list = byNet.get(item.networkPassphrase) ?? [];
+    list.push(item);
+    byNet.set(item.networkPassphrase, list);
+  }
+
+  for (const [net, list] of byNet) {
+    const existing = parseList(safeGet(storage, trackerKey(net, holder))).filter(
+      (r): r is TrackedTx => isValidRecord(r, net, now) && r.holder === holder,
+    );
+    const merged = mergeRecords(existing, list);
+    if (!saveRecords(storage, net, merged, holder).ok) return; // keep the legacy key; retry next load
+  }
+
+  safeRemove(storage, legacyKey);
+}
+
+/** Safely reads records from storage for the given network and holder, migrating legacy v1 entries if present. */
 export function loadRecords(
   storage: Storage | null,
   networkPassphrase: string,
   now = Date.now(),
   holder?: string | null,
 ): TrackedTx[] {
-  if (!storage) return [];
+  if (!storage || !holder) return [];
+  migrateLegacy(storage, holder, now);
+  const raw = safeGet(storage, trackerKey(networkPassphrase, holder));
+  return parseList(raw).filter(
+    (item): item is TrackedTx => isValidRecord(item, networkPassphrase, now) && item.holder === holder,
+  );
+}
+
+/** Strips the in-memory-only `unsaved` marker before persistence or after a successful save. */
+export function stripUnsaved(record: TrackedTx): TrackedTx {
+  if (!("unsaved" in record)) return record;
+  const copy = { ...record };
+  delete copy.unsaved;
+  return copy;
+}
+
+/** Safely writes records to storage for the given network and holder, returning a typed result. */
+export function saveRecords(
+  storage: Storage | null,
+  networkPassphrase: string,
+  records: TrackedTx[],
+  holder?: string | null,
+): PersistResult {
+  if (!storage || !holder) return { ok: false, reason: "unavailable" };
+  const own = records
+    .filter((r) => r.holder === holder && r.networkPassphrase === networkPassphrase)
+    .map(stripUnsaved);
+  let body: string;
   try {
-    const raw = storage.getItem(storageKeyForHolder(holder));
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is TrackedTx =>
-        isValidRecord(item, networkPassphrase, now) && (!holder || item.holder === holder),
-    );
-  } catch {
-    return [];
+    body = JSON.stringify(own);
+  } catch (error) {
+    return { ok: false, reason: "serialize", error };
+  }
+  try {
+    storage.setItem(trackerKey(networkPassphrase, holder), body);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, reason: isQuotaError(error) ? "quota" : "unavailable", error };
   }
 }
 
-/** Safely writes records to storage. */
-export function saveRecords(storage: Storage | null, records: TrackedTx[], holder?: string | null): void {
-  if (!storage) return;
-  try {
-    const scoped = holder ? records.filter((r) => r.holder === holder) : records;
-    storage.setItem(storageKeyForHolder(holder), JSON.stringify(scoped));
-  } catch {
-    // Storage full or unavailable
-  }
-}
-
-/** Removes all persisted pending transaction records for a holder (e.g. on explicit logout/cleanup). */
-export function clearRecords(storage: Storage | null, holder?: string | null): void {
-  if (!storage) return;
-  try {
-    storage.removeItem(storageKeyForHolder(holder));
-  } catch {
-    // ignore storage error
-  }
+/** Removes all persisted pending transaction records for a holder on a network. */
+export function clearRecords(
+  storage: Storage | null,
+  networkPassphrase: string,
+  holder?: string | null,
+): void {
+  if (!storage || !holder || !networkPassphrase) return;
+  safeRemove(storage, trackerKey(networkPassphrase, holder));
 }
 
 interface TxPollLease {
@@ -174,12 +278,12 @@ export async function withTxPollClaim<T>(
   const storage =
     typeof window !== "undefined"
       ? (() => {
-          try {
-            return window.localStorage;
-          } catch {
-            return null;
-          }
-        })()
+        try {
+          return window.localStorage;
+        } catch {
+          return null;
+        }
+      })()
       : null;
 
   if (!storage) {
