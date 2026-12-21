@@ -10,6 +10,18 @@ import { unlockDailyPass } from "@/lib/api/traces";
 import { reportError } from "@/lib/observability/report";
 import { parseRouteTxHash, routes } from "@/lib/routes";
 
+const transactionLabels: Record<TrackedTx["kind"], string> = {
+  buy: "Buy",
+  sell: "Sell",
+  redeem: "Redeem",
+  "usdc-transfer": "USDC transfer",
+  "lp-claim-fees": "Claim LP fees",
+  "lp-transfer": "Transfer LP role",
+  "pool-claim": "Claim pool remainder",
+  "resolver-expire": "Expire market",
+  "resolver-fallback": "Open fallback",
+};
+
 export function TxToastContainer() {
   const { list, dismiss } = useTxTracker();
   const { address } = useWalletAddress();
@@ -30,8 +42,31 @@ export function TxToastContainer() {
   }, []);
 
   const visibleList = list.filter((tx) => (showAll || !address ? true : tx.holder === address));
+  const unsavedList = visibleList.filter((tx) => tx.unsaved);
 
-  if (!isOpen || visibleList.length === 0) return null;
+  if (visibleList.length === 0) return null;
+
+  if (!isOpen) {
+    if (unsavedList.length === 0) return null;
+    return (
+      <aside
+        className="fixed bottom-4 end-4 z-50 flex flex-col gap-2 max-w-sm w-full px-4 sm:px-0 pointer-events-none"
+        role="status"
+        aria-live="polite"
+        aria-label="Transaction Persistence Warnings"
+      >
+        {unsavedList.map((tx) => (
+          <div
+            key={tx.hash}
+            role="alert"
+            className="p-3 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 shadow-lg pointer-events-auto text-xs break-all"
+          >
+            This transaction couldn&apos;t be saved in your browser. Keep this tab open until it confirms. Hash: {tx.hash}
+          </div>
+        ))}
+      </aside>
+    );
+  }
 
   const handleUnlock = async (tx: TrackedTx) => {
     if (!tx.followUp || tx.followUp.type !== "unlock-daily-pass") return;
@@ -109,7 +144,7 @@ export function TxToastContainer() {
             >
               <div className="flex justify-between items-start">
                 <div className="flex items-center gap-1.5 font-bold uppercase tracking-wider text-[11px]">
-                  <span>{tx.kind.replace("-", " ")}</span>
+                  <span>{transactionLabels[tx.kind]}</span>
                   {tx.marketId && <span className="text-on-surface-variant font-normal">#{tx.marketId}</span>}
                   {tx.outcome && <span>({tx.outcome})</span>}
                 </div>
@@ -141,6 +176,15 @@ export function TxToastContainer() {
               {tx.mayNotHaveBeenSent && (
                 <p className="text-[10px] text-amber-600">
                   May not have been broadcast before deadline.
+                </p>
+              )}
+
+              {tx.unsaved && (
+                <p
+                  role="alert"
+                  className="text-[10px] font-medium text-amber-900 bg-amber-50 border border-amber-300 rounded px-2 py-1.5 leading-snug break-all"
+                >
+                  This transaction couldn&apos;t be saved in your browser. Keep this tab open until it confirms. Hash: {tx.hash}
                 </p>
               )}
 

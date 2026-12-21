@@ -41,3 +41,12 @@ Flow: wallet → `requestChallenge` → `validateSEP10Challenge` → wallet
 SEP-10 missing signer/sequence/source checks (High); JWT in localStorage +
 BroadcastChannel (Medium, #116). Full register for the other boundaries is
 left for a follow-up PR.
+
+### Misleading transaction simulation or copy-trade payload
+
+Before signing, the frontend binds the decoded transaction to the wallet and
+requested invocation, requires simulation ledger changes, and checks the
+expected USDC, position, market, and protocol bookkeeping effects. The copy
+flow also checks the backend quote and payload against the registry trace and
+hash-verified trace content. These checks gate signing. They cannot guarantee
+the state of the ledger when the transaction is included.

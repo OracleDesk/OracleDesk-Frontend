@@ -18,6 +18,9 @@ import type { Compat } from "./capabilities";
 import { CAPABILITIES, resolveCapabilities, type Capability } from "./capability-registry";
 import { FINGERPRINT_ALGO, specFingerprintV1 } from "./spec-fingerprint";
 
+import { rememberSpecErrors, specErrorTable } from "./spec-errors";
+import { useIntegrityMonitor } from "./integrity-monitor";
+
 export type ContractKey = "marketCore" | "treasury" | "resolver" | "reasoningRegistry";
 
 export interface IntegrityResult {
@@ -68,7 +71,7 @@ export function capabilityCacheKey(
   wasmHashHex: string,
   buildId: string = process.env.NEXT_PUBLIC_BUILD_ID || "dev",
 ): string {
-  return `oracledesk_wasm_caps_v1_${wasmHashHex}_${buildId}`;
+  return `oracledesk_wasm_caps_v2_${wasmHashHex}_${buildId}`;
 }
 
 export function getCachedCapabilities(
@@ -712,6 +715,7 @@ export async function checkContractIntegrity(
     const cachedFp = getCachedFingerprint(wasmHashHex);
     const bundledEntries = bundledSpec(name);
     const bundledFp = (await specFingerprintV1(bundledEntries)).root;
+    rememberSpecErrors(bundledFp, bundledEntries);
 
     if (cachedFp) {
       if (cachedFp === bundledFp) {
@@ -731,7 +735,7 @@ export async function checkContractIntegrity(
         };
       } else {
         const cachedCaps = getCachedCapabilities(wasmHashHex);
-        if (cachedCaps) {
+        if (cachedCaps && specErrorTable(cachedFp)) {
           const status = classifyFromCapabilities(name, cachedCaps);
           results[name] = {
             contract: name,
@@ -807,6 +811,7 @@ export async function checkContractIntegrity(
 
         const onChainFp = (await specFingerprintV1(onChainEntries)).root;
         setCachedFingerprint(hashHex, onChainFp);
+        rememberSpecErrors(onChainFp, onChainEntries);
 
         for (const contractKey of info.contracts) {
           const bEntries = bundledSpec(contractKey);
@@ -955,8 +960,9 @@ export async function getCapabilitySnapshot(opts?: {
   return buildCapabilitySnapshot(integrity);
 }
 
-/** React hook exposing typed contract capabilities derived from `useContractIntegrity`. */
+/** React hook exposing the capability results used by the write guard. */
 export function useContractCapabilities(): CapabilitySnapshot {
-  const { data } = useContractIntegrity();
-  return buildCapabilitySnapshot(data);
+  const monitor = useIntegrityMonitor();
+  const pending = monitor.status === "initial" || monitor.status === "rechecking";
+  return buildCapabilitySnapshot(pending ? undefined : monitor.results ?? undefined);
 }

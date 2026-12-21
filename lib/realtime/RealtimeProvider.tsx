@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useEffectEvent, useMemo, useState
 import { MotionConfig } from "framer-motion";
 import { io, type Socket } from "socket.io-client";
 import { useQueryClient } from "@tanstack/react-query";
-import { API_URL, SESSION_MODE, getStoredToken, notifyAuthInvalid } from "@/lib/api/client";
+import { API_URL, SESSION_MODE, getStoredToken, notifyAuthInvalid, onTokenRotated } from "@/lib/api/client";
 import { isStoredTokenExpired } from "@/lib/api/auth";
 import { useUserScope, useUserScopeStore } from "@/lib/query/scope";
 import { createBatcher, type Batch } from "./batch";
@@ -301,16 +301,49 @@ export function RealtimeProvider({ children, socketFactory = io as unknown as So
         applyControlEvent(payload);
       });
 
-      // Server-side session expiry: keep socket on public events, stop trusting private events,
-      // and notify existing re-login flow (do not call unused POST /auth/refresh).
+      const reauthenticateSocket = (nextToken: string, fallbackToSignOut: boolean) => {
+        socket.emit("reauth", { token: nextToken }, (ack?: { ok?: boolean }) => {
+          if (activeSocket !== socket || disposed) return;
+          if (ack?.ok) {
+            connToken = nextToken;
+            connectionAuthenticated = true;
+            setSocketAuthenticated(true);
+            return;
+          }
+          if (fallbackToSignOut) {
+            notifyAuthInvalid(connSessionId, connToken);
+          }
+        });
+      };
+
+      const offTokenRotated = onTokenRotated(() => {
+        if (activeSocket !== socket || disposed) return;
+        const nextToken = getStoredToken();
+        if (!nextToken || nextToken === connToken || isStoredTokenExpired()) return;
+        if (socket.connected) {
+          reauthenticateSocket(nextToken, false);
+        } else {
+          connToken = nextToken;
+        }
+      });
+
+      // Server-side session expiry: re-authenticate if a rotated token is already available,
+      // otherwise fall back to notifyAuthInvalid.
       socket.on("SESSION_EXPIRED", () => {
         if (activeSocket !== socket || disposed) return;
         connectionAuthenticated = false;
         setSocketAuthenticated(false);
         recordAccepted("SESSION_EXPIRED");
         setPassExpiring(null);
+
+        const nextToken = getStoredToken();
+        if (nextToken && nextToken !== connToken && !isStoredTokenExpired()) {
+          reauthenticateSocket(nextToken, true);
+          return;
+        }
         notifyAuthInvalid(connSessionId, connToken);
       });
+      void offTokenRotated;
 
       // Private events (attributed strictly by connection identity + scope epoch)
       const handlePrivate = (event: PrivateRealtimeEvent) => {

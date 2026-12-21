@@ -85,7 +85,7 @@ const MarketPriceSection = () => {
 const MarketCommitteeSlot = () => {
   const searchParams = useSearchParams();
   const parsed = parseMarketPageParams(searchParams);
-  const onChainId = parsed.ok ? parsed.onChainId : null;
+  const onChainId = parsed.ok && parsed.onChainId !== null ? BigInt(parsed.onChainId) : null;
   const { data } = useResolverCommittee(onChainId);
   if (!onChainId || data?.status === "not-committee" || data === undefined) return null;
   return <MarketCommitteeSection marketId={onChainId} />;
@@ -263,21 +263,19 @@ const TradeExecution = () => {
           <div className="bg-white w-full max-w-[480px] rounded-xl shadow-2xl overflow-hidden border border-outline-variant animate-in fade-in zoom-in duration-300">
             <div className="p-6 border-b border-outline-variant flex justify-between items-center bg-surface-container-low">
               <h2 className="font-headline-sm text-headline-sm text-on-surface">Execution Terminal</h2>
+              <DemoBadge />
               <button onClick={() => setIsTerminalOpen(false)} className="text-on-surface-variant hover:text-on-surface">
                 <Icon name="close" />
               </button>
             </div>
             <div className="p-6 space-y-6">
-              <p className="text-on-surface-variant">Confirming trade for <strong>{amount} USDC</strong> on <strong>#MKT-9204</strong>.</p>
-              <button 
-                className="w-full bg-primary text-primary-foreground py-4 rounded-xl font-headline-sm"
-                onClick={() => {
-                  alert("Trade executed successfully!");
-                  setIsTerminalOpen(false);
-                }}
+              <p className="text-on-surface-variant">Demo order for <strong>{amount} USDC</strong> on <strong>#MKT-9204</strong>.</p>
+              <Link
+                href={routes.marketsQuickView()}
+                className="block w-full rounded-xl bg-primary py-4 text-center font-headline-sm text-primary-foreground"
               >
-                CONFIRM EXECUTION
-              </button>
+                Open a live market to trade
+              </Link>
             </div>
           </div>
         </div>

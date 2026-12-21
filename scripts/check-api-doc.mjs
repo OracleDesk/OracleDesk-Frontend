@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import {
   extractBackendRoutes,
   extractFrontendCalls,
+  loadSnapshot,
   renderGeneratedSection,
   updateApiDocContent,
 } from "./gen-api-docs.mjs";
@@ -20,7 +21,7 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 export function checkApiDoc({ rootDir = ROOT, backendDir = null } = {}) {
   const backendRef = JSON.parse(readFileSync(join(rootDir, "docs/backend-ref.json"), "utf8"));
   const frontendCalls = extractFrontendCalls(rootDir);
-  const backendRoutes = backendDir ? extractBackendRoutes(backendDir) : null;
+  const backendRoutes = backendDir ? extractBackendRoutes(backendDir) : (loadSnapshot(rootDir)?.routes ?? null);
   const generated = renderGeneratedSection({ backendRef, backendRoutes, frontendCalls });
   const current = readFileSync(join(rootDir, "docs/api.md"), "utf8");
   const expected = updateApiDocContent(current, generated);

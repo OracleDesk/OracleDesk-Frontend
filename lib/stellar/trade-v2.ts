@@ -6,9 +6,11 @@
  */
 
 import { rpc, xdr } from "@stellar/stellar-sdk";
+import { UserFacingError } from "./errors";
 import { rpcServer } from "./clients";
-import { CONTRACTS, FORCE_LEGACY_TRADES } from "./config";
+import { CONTRACTS, FORCE_LEGACY_TRADES, NETWORK_PASSPHRASE } from "./config";
 import { contractInstanceLedgerKey, parseSpecFromWasm } from "./contract-check";
+import { extractRetryAfterMs } from "./rpc-scheduler";
 import { BPS, mulDivCeil, mulDivFloor } from "./units";
 
 export const MAX_LIMIT_PRICE_BPS = 10_000;
@@ -108,22 +110,33 @@ export function clampOnChainDeadline(deadlineMaxTime: number, envelopeMaxTime?: 
 
 // ─── Read-only on-chain capability detection ────────────────────────────────
 
-export interface TradeV2Capability {
+type VerifiedTradeV2Capability = {
+  state: "v2" | "legacy";
   supported: boolean;
   buyV2: boolean;
   sellV2: boolean;
-  wasmHash?: string;
-  reason?: string;
-}
+  wasmHash: string | null;
+  reason?: "forced-legacy";
+};
 
-const CAPABILITY_CACHE = new Map<string, TradeV2Capability>();
+export type TradeV2Capability =
+  | VerifiedTradeV2Capability
+  | { state: "unknown"; supported: false; buyV2: false; sellV2: false; reason: string; wasmHash?: string; retryAfterMs?: number };
+
+const CAPABILITY_CACHE = new Map<string, VerifiedTradeV2Capability>();
+
+function contractCachePrefix(contractId: string): string {
+  return `${NETWORK_PASSPHRASE}:${contractId}:`;
+}
 
 export function clearTradeV2CapabilityCache(): void {
   CAPABILITY_CACHE.clear();
 }
 
-export function setTradeV2CapabilityForTest(contractId: string, capability: TradeV2Capability): void {
-  CAPABILITY_CACHE.set(contractId, capability);
+export function invalidateTradeV2Capability(contractId: string): void {
+  for (const key of CAPABILITY_CACHE.keys()) {
+    if (key.startsWith(contractCachePrefix(contractId))) CAPABILITY_CACHE.delete(key);
+  }
 }
 
 /** Inspects parsed ScSpecEntry list for `buy_v2` and `sell_v2` function entries. */
@@ -131,8 +144,7 @@ export function specSupportsTradeV2(entries: readonly xdr.ScSpecEntry[]): { buyV
   let buyV2 = false;
   let sellV2 = false;
   for (const entry of entries) {
-    const arm = typeof (entry as any).arm === "function" ? (entry as any).arm() : (entry as any).switch?.()?.name;
-    if (arm !== "functionV0" && arm !== "scSpecEntryFunctionV0") continue;
+    if (entry.switch().name !== "scSpecEntryFunctionV0") continue;
     const fn = entry.value() as xdr.ScSpecFunctionV0;
     const name = fn.name().toString();
     if (name === "buy_v2") buyV2 = true;
@@ -141,64 +153,63 @@ export function specSupportsTradeV2(entries: readonly xdr.ScSpecEntry[]): { buyV
   return { buyV2, sellV2 };
 }
 
-/**
- * Read-only, cached capability probe against the deployed `market_core` contract's
- * on-chain WASM spec. Defaults to legacy (`supported: false`) whenever:
- *  - `NEXT_PUBLIC_FORCE_LEGACY_TRADES` is set,
- *  - the deployed contract does not expose both `buy_v2` and `sell_v2`, or
- *  - detection fails / is inconclusive (RPC error, archived contract, malformed WASM).
- */
+/** Resolves the live instance before consulting cached Wasm capabilities. */
 export async function detectMarketCoreTradeV2(
   server: Pick<rpc.Server, "getLedgerEntries"> = rpcServer(),
   contractId: string = CONTRACTS.marketCore,
   forceLegacy: boolean = FORCE_LEGACY_TRADES,
+  knownWasmHash?: string,
 ): Promise<TradeV2Capability> {
   if (forceLegacy) {
-    return { supported: false, buyV2: false, sellV2: false, reason: "forced-legacy" };
+    return { state: "legacy", supported: false, buyV2: false, sellV2: false, wasmHash: knownWasmHash ?? null, reason: "forced-legacy" };
   }
 
-  const cached = CAPABILITY_CACHE.get(contractId);
-  if (cached) return cached;
-
+  let wasmHash = knownWasmHash;
+  const unknown = (reason: string, retryAfterMs?: number): TradeV2Capability => ({
+    state: "unknown", supported: false, buyV2: false, sellV2: false, reason, wasmHash, retryAfterMs,
+  });
   try {
-    const instanceKey = contractInstanceLedgerKey(contractId);
-    const instanceRes = await server.getLedgerEntries(instanceKey);
-    const entry = instanceRes.entries?.[0];
-    if (!entry) {
-      return { supported: false, buyV2: false, sellV2: false, reason: "contract-not-found" };
+    if (!wasmHash) {
+      const instance = await server.getLedgerEntries(contractInstanceLedgerKey(contractId));
+      const entry = instance.entries?.[0];
+      if (!entry) return unknown("contract-not-found");
+      if (entry.liveUntilLedgerSeq !== undefined && entry.liveUntilLedgerSeq < instance.latestLedger) {
+        return unknown("contract-archived");
+      }
+      const executable = entry.val.contractData().val().instance().executable();
+      if (executable.switch().name !== "contractExecutableWasm") return unknown("not-wasm");
+      wasmHash = executable.wasmHash().toString("hex");
     }
-    const executable = entry.val.contractData().val().instance().executable();
-    if (executable.switch().name !== "contractExecutableWasm") {
-      return { supported: false, buyV2: false, sellV2: false, reason: "not-wasm" };
-    }
-    const wasmHashBuf = executable.wasmHash();
-    const wasmHash = wasmHashBuf.toString("hex");
+    const cacheKey = contractCachePrefix(contractId) + wasmHash;
+    const cached = CAPABILITY_CACHE.get(cacheKey);
+    if (cached) return cached;
 
-    const codeKey = xdr.LedgerKey.contractCode(new xdr.LedgerKeyContractCode({ hash: wasmHashBuf }));
-    const codeRes = await server.getLedgerEntries(codeKey);
-    const codeEntry = codeRes.entries?.[0];
-    if (!codeEntry) {
-      return { supported: false, buyV2: false, sellV2: false, wasmHash, reason: "wasm-not-found" };
-    }
+    const codeKey = xdr.LedgerKey.contractCode(new xdr.LedgerKeyContractCode({ hash: Buffer.from(wasmHash, "hex") }));
+    const response = await server.getLedgerEntries(codeKey);
+    const entry = response.entries?.[0];
+    if (!entry) return unknown("wasm-not-found");
 
-    const wasmBytes = codeEntry.val.contractCode().code();
-    const specEntries = parseSpecFromWasm(wasmBytes);
-    const { buyV2, sellV2 } = specSupportsTradeV2(specEntries);
-    const result: TradeV2Capability = {
-      supported: buyV2 && sellV2,
-      buyV2,
-      sellV2,
-      wasmHash,
+    const spec = parseSpecFromWasm(entry.val.contractCode().code());
+    if (spec.length === 0) return unknown("spec-not-found");
+    const { buyV2, sellV2 } = specSupportsTradeV2(spec);
+    const supported = buyV2 && sellV2;
+    const result: VerifiedTradeV2Capability = {
+      state: supported ? "v2" : "legacy",
+      supported, buyV2, sellV2, wasmHash,
     };
-    CAPABILITY_CACHE.set(contractId, result);
+    CAPABILITY_CACHE.set(cacheKey, result);
     return result;
   } catch (error) {
-    // Inconclusive detection: default safely to legacy without poisoning the cache permanently.
-    return {
-      supported: false,
-      buyV2: false,
-      sellV2: false,
-      reason: error instanceof Error ? error.message : "detection-failed",
-    };
+    return unknown(error instanceof Error ? error.message : "detection-failed", extractRetryAfterMs(error));
+  }
+}
+
+export function assertTradeWasm(executable: string, expectedWasm: string): void {
+  if (executable !== `wasm:${expectedWasm}`) {
+    throw new UserFacingError({
+      kind: "contract",
+      code: "TradeContractChanged",
+      message: "The market contract changed while you were preparing this trade. Review the trade again.",
+    });
   }
 }

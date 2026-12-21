@@ -31,6 +31,7 @@ const ARG_LABELS: Record<string, string> = {
   trader: "Source account",
   holder: "Source account",
   market_id: "Market id",
+  new_creator: "New LP",
   outcome: "Outcome",
   collateral_in: "Collateral in (USDC)",
   min_shares_out: "Minimum shares out",
@@ -155,6 +156,14 @@ function decodeFootprintKey(key: xdr.LedgerKey): string | null {
   }
   return null;
 }
+
+const LP_SIGNATURES: Partial<Record<string, Array<{ name: string; type: string; tag: string }>>> = {
+  claim_lp_fees: [{ name: "market_id", type: "u64", tag: "scvU64" }],
+  transfer_lp: [
+    { name: "market_id", type: "u64", tag: "scvU64" },
+    { name: "new_creator", type: "Address", tag: "scvAddress" },
+  ],
+};
 
 export function describeAssembled(
   tx: AssembledTransaction<unknown>,
@@ -298,6 +307,15 @@ export function describeAssembled(
         ...(derived[name] ? { derivedFrom: derived[name].from } : {}),
       };
     });
+  } else if (contractId === CONTRACTS.marketCore && LP_SIGNATURES[fn]) {
+    const signature = LP_SIGNATURES[fn];
+    if (signature.length !== args.length || signature.some(({ tag }, index) => args[index].switch().name !== tag)) {
+      throw new Error("Decoded arguments do not match the LP function signature.");
+    }
+    fields = signature.map(({ name, type }, index) => {
+      const raw = rawForValue("sac", type, null, args[index]);
+      return { label: ARG_LABELS[name] ?? name, type, raw, display: formatValue(name, type, raw, unit) };
+    });
   } else if (spec !== "none") {
     const inputs = spec.getFunc(fn).inputs();
     if (inputs.length !== args.length) throw new Error("Decoded argument count does not match the contract spec.");
@@ -335,8 +353,11 @@ export function describeAssembled(
 }
 
 /** Refuse to display a confirmation action if the envelope no longer matches the caller's intent. */
-export function assertIntentMatches(model: ReviewModel, intent: Record<string, string>): void {
-  const expectedSource = intent.trader ?? intent.holder ?? intent.from;
+export function assertIntentMatches(
+  model: ReviewModel,
+  intent: Record<string, string>,
+  expectedSource = intent.trader ?? intent.holder ?? intent.from,
+): void {
   if (expectedSource && model.source !== expectedSource) {
     throw new Error("The assembled transaction source account does not match the requested action.");
   }

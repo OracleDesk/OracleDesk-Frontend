@@ -46,6 +46,29 @@ function render(src, contents) {
   return header + contents;
 }
 
+// A normal pin update starts from the tracked output. Refuse to overwrite
+// local edits to generated bindings even when newer source is available.
+if (!check) {
+  for (const [src, name] of FILES) {
+    const destination = join(DEST, name);
+    if (!existsSync(destination)) continue;
+    const current = readFileSync(destination, "utf8");
+    const expected = render(src, readFileSync(join(SOURCE, src), "utf8"));
+    if (current === expected) continue;
+    let tracked;
+    try {
+      tracked = execFileSync("git", ["show", `HEAD:${relative(ROOT, destination)}`], {
+        cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+      });
+    } catch {
+      tracked = null;
+    }
+    if (current !== tracked) {
+      throw new Error(`Generated binding has local edits: ${relative(ROOT, destination)}`);
+    }
+  }
+}
+
 let stale = 0;
 mkdirSync(DEST, { recursive: true });
 
@@ -148,35 +171,6 @@ for (const [src, name] of FILES) {
     JSON.stringify(manifest, null, 2) +
     ` as const;\n`;
   const to = join(DEST, "contract-manifest.ts");
-  const current = existsSync(to) ? readFileSync(to, "utf8") : null;
-  if (current === expected) {
-    if (!check) console.log(`up to date  ${relative(ROOT, to)}`);
-  } else if (check) {
-    console.error(`stale       ${relative(ROOT, to)}`);
-    stale++;
-  } else {
-    writeFileSync(to, expected);
-    console.log(`wrote       ${relative(ROOT, to)}`);
-  }
-}
-
-// Capability spec bundle: base64 ScSpecEntry strings from each generated binding,
-// used by scripts/capabilities-report.mjs and capability tests.
-{
-  const extractSpec = (filename) => {
-    const text = readFileSync(join(DEST, filename), "utf8");
-    const m = /new ContractSpec\(\[([\s\S]*?)\]\)/.exec(text);
-    if (!m) return [];
-    return [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
-  };
-  const capSpecs = {
-    marketCore: extractSpec("market-core.ts"),
-    treasury: extractSpec("treasury.ts"),
-    resolver: extractSpec("resolver.ts"),
-    reasoningRegistry: extractSpec("reasoning-registry.ts"),
-  };
-  const to = join(DEST, "capability-specs.json");
-  const expected = JSON.stringify(capSpecs, null, 2) + "\n";
   const current = existsSync(to) ? readFileSync(to, "utf8") : null;
   if (current === expected) {
     if (!check) console.log(`up to date  ${relative(ROOT, to)}`);

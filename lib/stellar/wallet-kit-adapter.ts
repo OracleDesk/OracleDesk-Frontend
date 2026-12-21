@@ -1,4 +1,4 @@
-import { APP_URL, WALLETCONNECT_CHAIN, WALLETCONNECT_PROJECT_ID } from "./config";
+import { APP_URL, NETWORK_PASSPHRASE, WALLETCONNECT_CHAIN, WALLETCONNECT_PROJECT_ID } from "./config";
 
 /**
  * The slice of Stellar Wallets Kit that WalletProvider uses. An interface so
@@ -30,16 +30,15 @@ const WALLETCONNECT_READY_TIMEOUT_MS = 5_000;
  */
 export function loadStellarWalletsKit(): Promise<WalletKitAdapter> {
   loading ??= (async () => {
-    const [{ StellarWalletsKit, KitEventType, Networks }, { defaultModules }] = await Promise.all([
+    const [{ StellarWalletsKit, KitEventType }, { defaultModules }] = await Promise.all([
       import("@creit.tech/stellar-wallets-kit"),
       import("@creit.tech/stellar-wallets-kit/modules/utils"),
     ]);
 
     const modules = defaultModules();
-    // WalletConnect is loaded only when a project id is configured, so the
-    // default bundle does not change.
+    // WalletConnect is loaded only when a project id is configured and the network supports it.
     let walletConnect: { isAvailable(): Promise<boolean> } | null = null;
-    if (WALLETCONNECT_PROJECT_ID) {
+    if (WALLETCONNECT_PROJECT_ID && WALLETCONNECT_CHAIN) {
       const { WalletConnectModule, WalletConnectTargetChain } = await import(
         "@creit.tech/stellar-wallets-kit/modules/wallet-connect"
       );
@@ -55,7 +54,7 @@ export function loadStellarWalletsKit(): Promise<WalletKitAdapter> {
       });
       modules.push(walletConnect as (typeof modules)[number]);
     }
-    StellarWalletsKit.init({ modules, network: Networks.TESTNET });
+    StellarWalletsKit.init({ modules, network: NETWORK_PASSPHRASE as never });
 
     if (walletConnect) {
       // Its client starts asynchronously; once it is ready, list it in the modal.

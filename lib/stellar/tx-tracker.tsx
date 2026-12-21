@@ -5,27 +5,36 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useWalletAddress } from "@/lib/contexts/WalletContext";
 import { NETWORK_PASSPHRASE } from "./config";
 import { rpcServer } from "./clients";
+import { monitoringDetached } from "./tx-lifecycle";
+import { ensureHeadroom, registerStore, sumKeyBytes } from "@/lib/storage/quota";
 import {
+  TRACKER_V2_PREFIX,
   TX_POLL_INTERVAL_MS,
   evaluateTxStatus,
   loadRecords,
   mergeRecords,
   saveRecords,
-  storageKeyForHolder,
+  stripUnsaved,
+  trackerKey,
   tradeInvalidationKeys,
   isValidRecord,
   withTxPollClaim,
+  type PersistFailureReason,
+  type PersistResult,
   type TrackedKind,
   type TrackedTx,
 } from "./tx-tracker-core";
 import { TxToastContainer } from "@/components/ui/tx-toast";
 
-export type { TrackedKind, TrackedTx };
+export type { PersistFailureReason, PersistResult, TrackedKind, TrackedTx };
 
 export interface TrackerApi {
-  track: (tx: Omit<TrackedTx, "state" | "submittedAt">) => void;
+  track: (tx: Omit<TrackedTx, "state" | "submittedAt">) => PersistResult;
   list: TrackedTx[];
   dismiss: (hash: string) => void;
+  /** Resolves when the record for `hash` is confirmed, failed or expired; rejects if it isn't tracked. */
+  waitFor: (hash: string, signal?: AbortSignal) => Promise<TrackedTx>;
+  persistError: PersistFailureReason | null;
 }
 
 const TxTrackerContext = createContext<TrackerApi | null>(null);
@@ -57,18 +66,50 @@ export function TransactionTrackerProvider({ children }: { children: React.React
   }, [records]);
 
   const addressRef = useRef<string | null>(address);
+  const mountedRef = useRef(true);
+  const persistFailures = useRef(new Set<string>());
+  const [persistErrorState, setPersistErrorState] = useState<{
+    holder: string | null;
+    reason: PersistFailureReason;
+  } | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(
+    () =>
+      registerStore({
+        id: "tx-tracker",
+        cls: "evidence",
+        estimateBytes: async () =>
+          sumKeyBytes(typeof window !== "undefined" ? window.localStorage : null, TRACKER_V2_PREFIX),
+      }),
+    [],
+  );
+
   useEffect(() => {
     addressRef.current = address;
+    persistFailures.current.clear();
     if (typeof window === "undefined") return;
+    /* eslint-disable react-hooks/set-state-in-effect -- reloads browser-only tracker records when wallet address changes */
     if (!address) {
+      recordsRef.current = [];
       setRecords([]);
       return;
     }
     try {
-      setRecords(loadRecords(window.localStorage, NETWORK_PASSPHRASE, Date.now(), address));
+      const loaded = loadRecords(window.localStorage, NETWORK_PASSPHRASE, Date.now(), address);
+      recordsRef.current = loaded;
+      setRecords(loaded);
     } catch {
+      recordsRef.current = [];
       setRecords([]);
     }
+    /* eslint-enable react-hooks/set-state-in-effect */
   }, [address]);
 
   const channelRef = useRef<BroadcastChannel | null>(null);
@@ -88,30 +129,100 @@ export function TransactionTrackerProvider({ children }: { children: React.React
     [queryClient],
   );
 
-  // Sync to owner-scoped localStorage (re-reading before writing so peer tabs never lose updates)
-  const updateRecords = useCallback((updater: (prev: TrackedTx[]) => TrackedTx[], targetHolder?: string | null) => {
-    const holder = targetHolder ?? addressRef.current;
-    setRecords((prev) => {
-      let base = prev;
-      if (typeof window !== "undefined" && holder) {
-        try {
-          const fromStorage = loadRecords(window.localStorage, NETWORK_PASSPHRASE, Date.now(), holder);
-          base = mergeRecords(fromStorage, prev);
-        } catch {
-          // ignore storage error
-        }
-      }
-      const next = updater(base);
-      if (typeof window !== "undefined" && holder) {
-        try {
-          saveRecords(window.localStorage, next, holder);
-        } catch {
-          // ignore storage error
-        }
-      }
-      return holder === addressRef.current ? next : prev;
-    });
+  const retrySave = useCallback((targetHolder: string) => {
+    if (!mountedRef.current || typeof window === "undefined" || !targetHolder) return;
+    const isCurrentHolder = targetHolder === addressRef.current;
+    const mem = isCurrentHolder ? recordsRef.current : [];
+    const fromStorage = loadRecords(window.localStorage, NETWORK_PASSPHRASE, Date.now(), targetHolder);
+    const merged = mergeRecords(fromStorage, mem);
+    const result = saveRecords(window.localStorage, NETWORK_PASSPHRASE, merged, targetHolder);
+    if (!result.ok) return;
+
+    for (const r of merged) {
+      persistFailures.current.delete(r.hash.toLowerCase());
+    }
+    if (isCurrentHolder) {
+      const clean = merged.map(stripUnsaved);
+      recordsRef.current = clean;
+      setRecords(clean);
+    }
+    if (persistFailures.current.size === 0) {
+      setPersistErrorState(null);
+    }
   }, []);
+
+  // Sync to network- and holder-scoped localStorage (re-reading before writing so peer tabs never lose updates)
+  const updateRecords = useCallback(
+    (
+      updater: (prev: TrackedTx[]) => TrackedTx[],
+      targetHolder?: string | null,
+      options?: { isDismiss?: boolean; dismissedHash?: string },
+    ): PersistResult => {
+      const holder = targetHolder !== undefined ? targetHolder : addressRef.current;
+      const isCurrent = holder === addressRef.current || (!holder && !addressRef.current);
+      const prev = isCurrent ? recordsRef.current : [];
+      let fromStorage: TrackedTx[] = [];
+      if (typeof window !== "undefined" && holder) {
+        try {
+          fromStorage = loadRecords(window.localStorage, NETWORK_PASSPHRASE, Date.now(), holder);
+        } catch {
+          fromStorage = [];
+        }
+      }
+      const base = mergeRecords(fromStorage, prev);
+      const next = updater(base);
+
+      if (options?.dismissedHash) {
+        persistFailures.current.delete(options.dismissedHash.toLowerCase());
+      }
+
+      const result: PersistResult =
+        typeof window !== "undefined" && holder
+          ? saveRecords(window.localStorage, NETWORK_PASSPHRASE, next, holder)
+          : { ok: false, reason: "unavailable" };
+
+      let nextForState = next;
+      if (result.ok) {
+        for (const r of next) {
+          persistFailures.current.delete(r.hash.toLowerCase());
+        }
+        nextForState = next.map(stripUnsaved);
+        if (persistFailures.current.size === 0) {
+          setPersistErrorState(null);
+        }
+      } else if (!options?.isDismiss) {
+        const storedByHash = new Map(fromStorage.map((r) => [r.hash.toLowerCase(), r]));
+        nextForState = next.map((r) => {
+          const hash = r.hash.toLowerCase();
+          const stored = storedByHash.get(hash);
+          const changedOrNew =
+            !stored ||
+            stored.state !== r.state ||
+            stored.ledger !== r.ledger ||
+            Boolean(r.unsaved) ||
+            persistFailures.current.has(hash);
+          if (!changedOrNew) return r;
+          persistFailures.current.add(hash);
+          return r.unsaved ? r : { ...r, unsaved: true };
+        });
+        if (persistFailures.current.size > 0) {
+          setPersistErrorState({ holder: addressRef.current, reason: result.reason });
+        }
+        if (holder) {
+          void ensureHeadroom()
+            .catch(() => null)
+            .then(() => retrySave(holder));
+        }
+      }
+
+      if (isCurrent) {
+        recordsRef.current = nextForState;
+        setRecords(nextForState);
+      }
+      return result;
+    },
+    [retrySave],
+  );
 
   // BroadcastChannel + storage event setup for cross-tab sync and poller handoff
   useEffect(() => {
@@ -119,10 +230,13 @@ export function TransactionTrackerProvider({ children }: { children: React.React
 
     const handleStorage = (event: StorageEvent) => {
       const holder = addressRef.current;
-      if (!holder || event.key !== storageKeyForHolder(holder)) return;
+      if (!holder || event.key !== trackerKey(NETWORK_PASSPHRASE, holder)) return;
       try {
         const fresh = loadRecords(window.localStorage, NETWORK_PASSPHRASE, Date.now(), holder);
-        setRecords(fresh);
+        const unsaved = recordsRef.current.filter((r) => r.unsaved);
+        const merged = unsaved.length > 0 ? mergeRecords(fresh, unsaved) : fresh;
+        recordsRef.current = merged;
+        setRecords(merged);
       } catch {
         // ignore storage error
       }
@@ -283,15 +397,16 @@ export function TransactionTrackerProvider({ children }: { children: React.React
   }, [records, updateRecords, invalidateFor]);
 
   const track = useCallback(
-    (tx: Omit<TrackedTx, "state" | "submittedAt">) => {
+    (tx: Omit<TrackedTx, "state" | "submittedAt">): PersistResult => {
       const newRecord: TrackedTx = {
         ...tx,
         hash: tx.hash.toLowerCase(),
         state: "pending",
         submittedAt: Date.now(),
       };
-      updateRecords((prev) => mergeRecords(prev, [newRecord]), newRecord.holder);
+      const result = updateRecords((prev) => mergeRecords(prev, [newRecord]), newRecord.holder);
       channelRef.current?.postMessage({ type: "record_update", record: newRecord });
+      return result;
     },
     [updateRecords],
   );
@@ -299,16 +414,58 @@ export function TransactionTrackerProvider({ children }: { children: React.React
   const dismiss = useCallback(
     (hash: string) => {
       const lower = hash.toLowerCase();
-      updateRecords((prev) => prev.filter((r) => r.hash.toLowerCase() !== lower));
+      updateRecords(
+        (prev) => prev.filter((r) => r.hash.toLowerCase() !== lower),
+        undefined,
+        { isDismiss: true, dismissedHash: lower },
+      );
       channelRef.current?.postMessage({ type: "record_dismiss", hash: lower, holder: addressRef.current });
     },
     [updateRecords],
   );
 
+  // Each waiter is O(n) in tracked records per change; there is at most one per unmounted write.
+  const waitersRef = useRef(new Set<(list: TrackedTx[]) => void>());
+  useEffect(() => {
+    for (const check of waitersRef.current) check(records);
+  }, [records]);
+
+  const waitFor = useCallback(
+    (hash: string, signal?: AbortSignal) =>
+      new Promise<TrackedTx>((resolve, reject) => {
+        const lower = hash.toLowerCase();
+        const finish = () => {
+          waitersRef.current.delete(check);
+          signal?.removeEventListener("abort", onAbort);
+        };
+        const onAbort = () => {
+          finish();
+          reject(monitoringDetached());
+        };
+        const check = (list: TrackedTx[]) => {
+          const record = list.find((r) => r.hash.toLowerCase() === lower);
+          if (record?.state === "pending") return;
+          finish();
+          if (record) resolve(record);
+          else reject(monitoringDetached());
+        };
+        if (signal?.aborted) return onAbort();
+        signal?.addEventListener("abort", onAbort);
+        waitersRef.current.add(check);
+        check(recordsRef.current);
+      }),
+    [],
+  );
+
+  const persistError =
+    persistErrorState && persistErrorState.holder === address ? persistErrorState.reason : null;
+
   const value: TrackerApi = {
+    waitFor,
     track,
     list: records,
     dismiss,
+    persistError,
   };
 
   return (

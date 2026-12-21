@@ -11,8 +11,10 @@
  */
 
 import { Sha256, sha256HexOf } from "@/lib/stellar/sha256";
+import { PAYMENT_SECRET_KEY_RE } from "@/lib/x402/secrets";
 
-export const SENSITIVE_KEY_RE = /token|authorization|signature|signed|secret|xdr|envelope|password/i;
+export const SENSITIVE_KEY_RE = /token|authorization|signature|signed|secret|xdr|envelope|password|paymentHeader|x-payment/i;
+export { PAYMENT_SECRET_KEY_RE };
 export const JWT_RE = /\beyJ[\w-]+\.[\w-]+\.[\w-]+/g;
 export const SECRET_SEED_RE = /\bS[A-Z2-7]{55}\b/g;
 export const STRKEY_RE = /\b[GCM][A-Z2-7]{55}\b/g;

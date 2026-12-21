@@ -1,10 +1,15 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useSyncExternalStore } from "react";
 import { useWallet } from "@/lib/contexts/WalletContext";
 import { useUserScope, useUserScopeStore, ScopeChangedError } from "@/lib/query/scope";
-import { initiateCopyTrade, confirmCopyTrade } from "@/lib/api/trade";
+import { initiateCopyTrade, confirmCopyTrade, getCopyTrade, getCopyTradeQuote, listCopyTrades } from "@/lib/api/trade";
+import { getMarketByOnChainId } from "@/lib/api/markets";
 import { reportError } from "@/lib/observability/report";
+import { loadCopyEvidence, verifyCopyPayload } from "@/lib/stellar/copy-trade-verify";
+import { fetchVerifiedTrace } from "@/lib/stellar/verified-trace";
+import { stellarKeys } from "@/lib/stellar/hooks/keys";
 import { CONTRACTS } from "@/lib/stellar/config";
 import { checkTransaction } from "@/lib/stellar/tx-lifecycle";
 import { describeError } from "@/lib/stellar/errors";
@@ -13,14 +18,25 @@ import { track } from "@/lib/observability/analytics";
 import type { Outcome } from "@/lib/observability/analytics-events";
 import { useBuy, type BuyParams, type PreparedBuy } from "./useStellar";
 import {
-  appendOutboxEntry, emptyOutbox, isTerminal, MAX_OUTBOX_ENTRIES, readOutbox, reconcileOutboxEntryCrossTab, refreshOutbox,
-  subscribeOutbox, updateOutbox, type OutboxEntry,
+  appendOutboxEntry, emptyOutbox, isTerminal, MAX_OUTBOX_ENTRIES, readOutbox, reconcileFromServer, reconcileOutboxEntryCrossTab, refreshOutbox,
+  subscribeOutbox, updateOutbox, withCopyTradeReconcileClaim, type OutboxEntry,
 } from "@/lib/copy-trade/outbox";
 
 export { verifyCopyBuy } from "@/lib/copy-trade/outbox";
 const inFlight = new Set<string>();
 /** Copy trade ids already reported (one `copy_trade_completed` per trade). */
 const reportedCompletions = new Set<string>();
+/** `address:sessionId` pairs whose server history has been merged. */
+const syncedSessions = new Set<string>();
+
+async function isKnownMarket(marketId: string, onChainMarketId: string): Promise<boolean> {
+  try {
+    return (await getMarketByOnChainId(onChainMarketId)).id === marketId;
+  } catch (error) {
+    if ((error as { status?: number }).status === 404) return false;
+    throw error;
+  }
+}
 
 /**
  * Issue #125: exactly one `copy_trade_completed` per copy trade id — a failure
@@ -68,14 +84,16 @@ export function useCopyTradeReconciler() {
             sessionId: scope.sessionId,
             check: checkTransaction,
             confirm: async (copyTradeId, hash) => {
-              const confirmed = await confirmCopyTrade(copyTradeId, hash, { expectScope: scope, signal: ticket?.signal });
+              const outcome = await confirmCopyTrade(copyTradeId, hash, { expectScope: scope, signal: ticket?.signal });
               // Issue #125: the backend recorded it — the one completion event
               // for this trade. Failures are reported by `run()`'s catch (first
               // outcome wins, deduped by copyTradeId); a failed confirm is
               // retried by this reconciler and is not a trade outcome.
-              reportCompletion(copyTradeId, "success", true);
-              return confirmed;
+              if (outcome.kind === "executed") reportCompletion(copyTradeId, "success", true);
+              return outcome;
             },
+            fetchRow: (copyTradeId) => getCopyTrade(copyTradeId, { expectScope: scope, signal: ticket?.signal }),
+            report: (error) => reportError(error, { feature: "copy-trade" }),
             assertCurrent: () => { ticket?.assertCurrent(); },
           });
         } catch (error) {
@@ -98,11 +116,28 @@ export function useCopyTradeReconciler() {
     document.addEventListener("visibilitychange", wake); window.addEventListener("storage", onStorage);
     return () => { live = false; clearInterval(timer); clearTimeout(first); off(); document.removeEventListener("visibilitychange", wake); window.removeEventListener("storage", onStorage); };
   }, [address, scope, store, isWrongNetwork, rpcNetwork.status]);
+
+  // Restores in-flight copies from the backend, once per sign-in and in one tab.
+  useEffect(() => {
+    if (!address || !scope.sessionId || isWrongNetwork || rpcNetwork.status === "mismatch") return;
+    const key = `${address}:${scope.sessionId}`;
+    if (syncedSessions.has(key)) return;
+    syncedSessions.add(key);
+    void withCopyTradeReconcileClaim(address, "server-sync", () => reconcileFromServer(address, {
+      list: (params) => listCopyTrades(params, { expectScope: scope }),
+      isKnownMarket,
+      now: Date.now,
+    })).catch((error) => {
+      syncedSessions.delete(key);
+      if (!(error instanceof ScopeChangedError)) reportError(error, { feature: "copy-trade" });
+    });
+  }, [address, scope, isWrongNetwork, rpcNetwork.status]);
 }
 
 export function useCopyTrade() {
   const wallet = useWallet(); const store = useUserScopeStore(); const buy = useBuy();
-  const run = async (input: BuyParams & { traceId: string; backendMarketId: string; prepared?: PreparedBuy }) =>
+  const queryClient = useQueryClient();
+  const run = async (input: BuyParams & { traceId: string; backendMarketId: string; onChainTraceId?: string | null; prepared?: PreparedBuy }) =>
     // Issue #124: one trace across initiation, recording and signing, and a
     // reference the user can quote when any of them fails.
     withOperation("copy-trade", async (opCtx) => {
@@ -125,6 +160,24 @@ export function useCopyTrade() {
         if (readOutbox(trader).filter((entry) => !isTerminal(entry) && !entry.dismissed).length >= MAX_OUTBOX_ENTRIES) {
           throw new Error("Finish or dismiss a pending copy trade before starting another.");
         }
+        if (!input.onChainTraceId) throw new Error("COPY_TRACE_UNVERIFIED");
+        const quote = await getCopyTradeQuote(input.traceId, input.collateralIn.toString(), {
+          expectScope: scope, signal: ticket?.signal,
+        });
+        const evidence = await loadCopyEvidence(input.onChainTraceId, quote, ticket?.signal, (id) =>
+          queryClient.fetchQuery({
+            queryKey: stellarKeys.trace(String(id)),
+            queryFn: ({ signal }) => fetchVerifiedTrace(id, signal),
+            staleTime: 5 * 60_000,
+          }),
+        );
+        ticket?.assertCurrent();
+        if (!evidence.contentEdge) throw new Error("COPY_TRACE_UNVERIFIED");
+        if (quote.traceId !== input.traceId || quote.marketId !== input.backendMarketId ||
+            quote.onChainMarketId !== String(input.marketId) || quote.outcome !== input.outcome ||
+            quote.collateralInRaw !== input.collateralIn.toString()) {
+          throw new Error("COPY_QUOTE_MISMATCH");
+        }
         const idempotencyKey = crypto.randomUUID();
         const intent = await initiateCopyTrade(
           { traceId: input.traceId, marketId: input.backendMarketId, amountRaw: input.collateralIn.toString() },
@@ -145,11 +198,12 @@ export function useCopyTrade() {
         if (!durable) {
           throw new Error("Storage unavailable: could not record this trade. Clear browser data or try again.");
         }
-        // Never sign a changed backend payload without another explicit review.
-        if (payload.userWallet !== trader || payload.contractId !== CONTRACTS.marketCore ||
-            payload.onChainMarketId !== String(input.marketId) || payload.outcome !== input.outcome || payload.collateralInRaw !== input.collateralIn.toString()) {
-          updateOutbox(trader, entry.copyTradeId, { state: "abandoned", lastError: "The server's copy-trade payload changed. Review the trade again." });
-          throw new Error("The server's copy-trade payload does not match your reviewed trade.");
+        const verdict = verifyCopyPayload({
+          payload, local: { trader, collateralIn: input.collateralIn }, evidence, marketCoreId: CONTRACTS.marketCore,
+        });
+        if (!verdict.ok) {
+          updateOutbox(trader, entry.copyTradeId, { state: "abandoned", lastError: verdict.code });
+          throw new Error(verdict.code);
         }
         try {
           ticket?.assertCurrent();

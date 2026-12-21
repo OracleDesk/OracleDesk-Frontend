@@ -78,8 +78,10 @@ export interface VerifyIssuerDeps {
   allowedTomlDomains?: readonly string[];
 }
 
+import { PUBLIC_PASSPHRASE } from "../config/validate";
+
 export function isMainnetPassphrase(passphrase: string = NETWORK_PASSPHRASE): boolean {
-  return passphrase !== TESTNET_PASSPHRASE;
+  return passphrase === PUBLIC_PASSPHRASE;
 }
 
 async function defaultLoadHomeDomain(issuer: string): Promise<string | null> {

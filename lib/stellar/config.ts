@@ -11,6 +11,7 @@ import {
   parseGateways,
   validateConfig,
 } from "../config/validate";
+import { resolveNetworkProfile } from "./network-profile";
 import type { RawConfig, ValidConfig } from "../config/validate";
 
 /**
@@ -93,7 +94,8 @@ const config: ValidConfig = result.config;
 /** Backend API base URL, validated (production builds require it explicitly). */
 export const API_URL = config.apiUrl;
 export const NETWORK_PASSPHRASE = config.passphrase;
-export const NETWORK_LABEL = NETWORK_PASSPHRASE === TESTNET_PASSPHRASE ? "Stellar Testnet" : "Stellar";
+export const NETWORK_PROFILE = resolveNetworkProfile(NETWORK_PASSPHRASE);
+export const NETWORK_LABEL = NETWORK_PROFILE.label;
 
 /** Soroban RPC endpoints. The first entry is the primary; the rest are failover. */
 export const RPC_URLS: readonly string[] = [config.rpcUrl, ...config.rpcUrls];
@@ -314,9 +316,11 @@ export const WALLETCONNECT_PROJECT_ID = env(process.env.NEXT_PUBLIC_WALLETCONNEC
 /** Public URL of this app, shown to the wallet while it pairs. */
 export const APP_URL = env(process.env.NEXT_PUBLIC_APP_URL, "http://localhost:3000");
 /** CAIP-2 id of the configured network (x402, WalletConnect and per-network storage keys). */
+export const NETWORK_STORAGE_ID = NETWORK_PROFILE.storageId;
+export const X402_NETWORK = NETWORK_PROFILE.x402Network;
 export const STELLAR_NETWORK_ID: "stellar:testnet" | "stellar:pubnet" =
-  NETWORK_PASSPHRASE === TESTNET_PASSPHRASE ? "stellar:testnet" : "stellar:pubnet";
-export const WALLETCONNECT_CHAIN = STELLAR_NETWORK_ID;
+  NETWORK_PROFILE.x402Network ?? "stellar:testnet";
+export const WALLETCONNECT_CHAIN = NETWORK_PROFILE.walletConnectChain;
 
 /** Explorer URL for a transaction hash, or null when the hash is not a 32-byte hex value. */
 export const explorerTx = (hash: string): string | null => {

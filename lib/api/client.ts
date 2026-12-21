@@ -112,25 +112,6 @@ export function runStepUp(req: StepUpRequest): Promise<StepUpResult> {
   return flight;
 }
 
-export class StepUpRequiredError extends ApiError {
-  readonly maxAgeSeconds: number;
-
-  constructor(details: { maxAgeSeconds?: number; reauthenticate?: boolean } = {}) {
-    super({ code: "STEP_UP_REQUIRED", message: messageFor("api.STEP_UP_REQUIRED"), details }, 403);
-    this.name = "StepUpRequiredError";
-    this.maxAgeSeconds = typeof details.maxAgeSeconds === "number" ? details.maxAgeSeconds : lastMaxAgeSeconds;
-  }
-}
-
-export class StepUpCancelledError extends Error {
-  readonly kind = "rejected";
-
-  constructor() {
-    super("Additional wallet authentication was cancelled.");
-    this.name = "StepUpCancelledError";
-  }
-}
-
 /** Routes whose server handlers accept and de-duplicate an Idempotency-Key. */
 export const idempotentRoutes: readonly string[] = [
   "/trade/copy",
@@ -151,6 +132,45 @@ export interface ApiErrorPayload {
   code: string;
   message: string;
   details?: unknown;
+  requestId?: string;
+}
+
+const KNOWN_API_CODES: ReadonlySet<string> = new Set(API_ERROR_CODES);
+const isKnownApiCode = (code: string): code is ApiErrorCode => KNOWN_API_CODES.has(code);
+
+/** The only server `details` fields that may reach ICU formatting, per code. */
+const API_MESSAGE_PARAMS: Partial<Record<ApiErrorCode, readonly string[]>> = {
+  RATE_LIMITED: ["seconds"],
+  POW_REQUIRED: ["seconds"],
+  COPY_TRADE_PENDING: ["seconds"],
+  ALLOWANCE_DAILY_LIMIT: ["limit"],
+};
+
+/** Allow-listed, type-checked message parameters: `details` is server-controlled. */
+export function apiMessageParams(errorCode: string, details: unknown, retryAfterSeconds?: number): Record<string, string | number> {
+  const allowed = API_MESSAGE_PARAMS[errorCode.slice("api.".length) as ApiErrorCode] ?? [];
+  const source = (details && typeof details === "object" ? details : {}) as Record<string, unknown>;
+  const params: Record<string, string | number> = {};
+  for (const key of allowed) {
+    const value = source[key];
+    if (typeof value === "number" && Number.isFinite(value)) params[key] = value;
+    else if (typeof value === "string" && value.length <= 64 && !/[{}<>]/.test(value)) params[key] = value;
+  }
+  // The Retry-After header wins over the body's copy.
+  const seconds = retryAfterSeconds ?? source.retryAfterSeconds;
+  if (allowed.includes("seconds") && typeof seconds === "number" && Number.isFinite(seconds)) params.seconds = seconds;
+  return params;
+}
+
+/** Codes a newer backend emitted that this build cannot name, reported once each per session. */
+const reportedUnknownCodes = new Set<string>();
+function reportUnknownCode(code: string | undefined): void {
+  if (!code || isKnownApiCode(code) || reportedUnknownCodes.has(code)) return;
+  reportedUnknownCodes.add(code);
+  // Loaded on demand: the reporter reads browser globals as soon as it is imported.
+  void import("@/lib/observability/report")
+    .then(({ reportError }) => reportError(new Error(`Unknown API error code: ${code.slice(0, 64)}`)))
+    .catch(() => undefined);
 }
 
 export class ApiError extends Error {
@@ -162,6 +182,8 @@ export class ApiError extends Error {
   readonly errorCode: ApiCode;
   readonly serverMessage: string;
   readonly headers?: Headers;
+  /** Server (or client-generated) request id, quoted to support. */
+  readonly requestId?: string;
 
   constructor(
     errorOrStatus: ApiErrorPayload | number,
@@ -175,6 +197,7 @@ export class ApiError extends Error {
     let payloadStatus: number;
     let payloadDetails: unknown;
     let retryAfterSeconds: number | undefined;
+    let requestId: string | undefined;
 
     if (typeof errorOrStatus === "number") {
       payloadStatus = errorOrStatus;
@@ -187,18 +210,12 @@ export class ApiError extends Error {
       payloadDetails = errorOrStatus.details;
       payloadStatus = Number(statusOrCode ?? 0);
       retryAfterSeconds = typeof retryAfterOrMessage === "number" ? retryAfterOrMessage : undefined;
+      // The envelope's id is the server's own; `detailsArg` may be the client-generated one.
+      requestId = errorOrStatus.requestId ?? (typeof detailsArg === "string" ? detailsArg : undefined);
     }
 
-    const isKnown = (API_ERROR_CODES as readonly string[]).includes(payloadCode);
-    const errorCode: ApiCode = isKnown ? `api.${payloadCode as ApiErrorCode}` : "api.HTTP_UNKNOWN";
-    const params: Record<string, string | number> =
-      typeof payloadDetails === "object" && payloadDetails
-        ? { ...(payloadDetails as Record<string, string | number>) }
-        : {};
-    if (retryAfterSeconds !== undefined && params.seconds === undefined) {
-      params.seconds = retryAfterSeconds;
-    }
-    const userMsg = messageFor(errorCode, params);
+    const errorCode: ApiCode = isKnownApiCode(payloadCode) ? `api.${payloadCode}` : "api.HTTP_UNKNOWN";
+    const userMsg = messageFor(errorCode, apiMessageParams(errorCode, payloadDetails, retryAfterSeconds));
     super(userMsg);
     this.name = "ApiError";
     this.code = payloadCode;
@@ -208,6 +225,26 @@ export class ApiError extends Error {
     this.errorCode = errorCode;
     this.serverMessage = payloadMessage;
     this.headers = headersArg;
+    this.requestId = requestId;
+  }
+}
+
+export class StepUpRequiredError extends ApiError {
+  readonly maxAgeSeconds: number;
+
+  constructor(details: { maxAgeSeconds?: number; reauthenticate?: boolean } = {}) {
+    super({ code: "STEP_UP_REQUIRED", message: messageFor("api.STEP_UP_REQUIRED"), details }, 403);
+    this.name = "StepUpRequiredError";
+    this.maxAgeSeconds = typeof details.maxAgeSeconds === "number" ? details.maxAgeSeconds : lastMaxAgeSeconds;
+  }
+}
+
+export class StepUpCancelledError extends Error {
+  readonly kind = "rejected";
+
+  constructor() {
+    super("Additional wallet authentication was cancelled.");
+    this.name = "StepUpCancelledError";
   }
 }
 
@@ -228,6 +265,45 @@ interface ApiEnvelope<T> {
 
 type QueryParams = Record<string, string | number | boolean | null | undefined>;
 
+interface CachedResponse<T = unknown> { etag: string; data: T; meta?: unknown }
+const etagEntries = new Map<string, CachedResponse>();
+const MAX_ETAG_ENTRIES = 200;
+let etagHits = 0;
+let etagMisses = 0;
+
+function clearEtagCache() {
+  etagEntries.clear();
+}
+
+function canonicalUrl(url: string) {
+  const parsed = new URL(url);
+  parsed.searchParams.sort();
+  return parsed.toString();
+}
+
+function etagKey(url: string) {
+  // Include the active credential identity so optional-auth responses cannot
+  // cross between anonymous and signed-in sessions.
+  const storage = getBrowserStorage();
+  const token = storage?.getItem(TOKEN_KEY) ?? "anonymous";
+  const wallet = storage?.getItem(WALLET_KEY) ?? "";
+  return `${token}|${wallet} GET ${canonicalUrl(url)}`;
+}
+
+function cacheEtag(key: string, value: CachedResponse) {
+  etagEntries.delete(key);
+  etagEntries.set(key, value);
+  while (etagEntries.size > MAX_ETAG_ENTRIES) {
+    const first = etagEntries.keys().next().value;
+    if (first === undefined) break;
+    etagEntries.delete(first);
+  }
+}
+
+export function getEtagDiagnostics() {
+  return { etagHits, etagMisses, etagEntries: etagEntries.size };
+}
+
 export interface ApiResponse<T> {
   data: T;
   meta?: unknown;
@@ -242,15 +318,24 @@ export interface ApiResponse<T> {
 export type SessionMode = "cookie" | "bearer";
 const configuredSessionMode = process.env.NEXT_PUBLIC_SESSION_MODE;
 export const SESSION_MODE: SessionMode =
-  configuredSessionMode === "bearer" ? "bearer"
-    : configuredSessionMode === "cookie" ? "cookie"
-      : process.env.NODE_ENV === "test" ? "bearer"
-        : "cookie";
+  configuredSessionMode === "cookie" ? "cookie" : "bearer";
+
+let resolvedSessionMode: SessionMode = SESSION_MODE;
+
+export function getSessionMode(): SessionMode {
+  return resolvedSessionMode;
+}
+
+export function setSessionMode(mode: SessionMode): void {
+  resolvedSessionMode = mode;
+}
 
 const TOKEN_KEY = "oracledesk_token";
 const USER_ID_KEY = "oracledesk_user_id";
 const WALLET_KEY = "oracledesk_wallet";
 const SESSION_KEY = "oracledesk_session_id";
+export const IDENTITY_KEY = "oracledesk_identity_key";
+export const TOKEN_RECEIVED_AT_KEY = "oracledesk_token_received_at";
 const CSRF_COOKIE = "od_csrf";
 
 /** CSRF token for cookie mode, kept in memory and re-read from the cookie on load. */
@@ -364,11 +449,20 @@ export function getStoredSessionId() {
   return id;
 }
 
+export function getTokenReceivedAt(): number | null {
+  const storage = getBrowserStorage();
+  const raw = storage?.getItem(TOKEN_RECEIVED_AT_KEY);
+  if (!raw) return null;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : null;
+}
+
 export function storeAuthSession(session: {
   token?: string;
   userId: string;
   walletAddress: string;
   csrfToken?: string;
+  identityKey?: string;
 }) {
   const storage = getBrowserStorage();
   // The wallet address is a UI hint in cookie mode, never proof of a session.
@@ -376,16 +470,20 @@ export function storeAuthSession(session: {
   if (!storage?.getItem(SESSION_KEY)) {
     try { storage?.setItem(SESSION_KEY, crypto.randomUUID()); } catch { /* private mode */ }
   }
+  if (session.identityKey) storage?.setItem(IDENTITY_KEY, session.identityKey);
+  else storage?.removeItem(IDENTITY_KEY);
   // Never persist bearer JWTs in web storage.
   storage?.removeItem(TOKEN_KEY);
   storage?.removeItem(USER_ID_KEY);
   if (SESSION_MODE === "cookie") {
     confirmedSessionWallet = session.walletAddress;
+    storage?.removeItem(TOKEN_RECEIVED_AT_KEY);
     if (session.csrfToken) setCsrfToken(session.csrfToken);
   } else {
     bearerToken = session.token ?? null;
     bearerUserId = session.userId;
     bearerWallet = session.walletAddress;
+    storage?.setItem(TOKEN_RECEIVED_AT_KEY, String(Date.now()));
   }
   sessionListeners.forEach((listener) => listener());
 }
@@ -413,6 +511,7 @@ export function replaceToken(
   bearerToken = next.token;
   bearerUserId = next.userId;
   bearerWallet = next.walletAddress;
+  storage?.setItem(TOKEN_RECEIVED_AT_KEY, String(Date.now()));
   tokenRotatedListeners.forEach((listener) => listener());
   return true;
 }
@@ -425,14 +524,17 @@ export function getStoredSessionWallet() {
 
 export function getStoredIdentityKey() {
   const storage = getBrowserStorage();
-  return bearerToken ? bearerWallet ?? storage?.getItem(WALLET_KEY) : null;
+  return storage?.getItem(IDENTITY_KEY) ?? (bearerToken ? bearerWallet ?? storage?.getItem(WALLET_KEY) : null);
 }
 
 export function clearAuthSession() {
+  clearEtagCache();
   const storage = getBrowserStorage();
   storage?.removeItem(TOKEN_KEY);
   storage?.removeItem(USER_ID_KEY);
   storage?.removeItem(WALLET_KEY);
+  storage?.removeItem(IDENTITY_KEY);
+  storage?.removeItem(TOKEN_RECEIVED_AT_KEY);
   storage?.removeItem(SESSION_KEY);
   confirmedSessionWallet = null;
   csrfToken = null;
@@ -491,7 +593,7 @@ async function request<T>(
 
   let response: Response;
   try {
-    response = await fetch(buildUrl(path, params), {
+    response = await fetch(url, {
       ...init,
       credentials: SESSION_MODE === "cookie" ? "include" : "same-origin",
       signal: options.signal ?? init.signal,
@@ -511,6 +613,15 @@ async function request<T>(
       );
     }
     throw error;
+  }
+
+  if (conditional && response.status === 304) {
+    if (cached) {
+      etagHits += 1;
+      return { data: cached.data, meta: cached.meta };
+    }
+    if (!options.etagRetry) return request<T>(path, init, params, { ...options, etagRetry: true });
+    throw new ApiError({ code: "HTTP_304", message: "The server returned 304 without a cached response" }, 304);
   }
 
   const envelope = (await response.json().catch(() => null)) as ApiEnvelope<T> | null;
@@ -565,6 +676,7 @@ async function request<T>(
       authInvalidListeners.forEach((listener) => listener());
     }
 
+    reportUnknownCode(apiError?.code);
     // Prefer the backend's own id when it echoes one (issue #124).
     const serverRequestId = response.headers.get("x-request-id") ?? undefined;
 

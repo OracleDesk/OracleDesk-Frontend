@@ -287,7 +287,7 @@ describe("Multi-tab coordination harness & primitives", () => {
     };
 
     // Tab 1 persists under owner-scoped localStorage; newly opened Tab 2 sees it for WALLET_A, not WALLET_B
-    tab1.runSync(() => core1.saveRecords(window.localStorage, [record], WALLET_A));
+    tab1.runSync(() => core1.saveRecords(window.localStorage, TEST_PASSPHRASE, [record], WALLET_A));
     expect(tab2.runSync(() => core2.loadRecords(window.localStorage, TEST_PASSPHRASE, harness!.now(), WALLET_A))).toHaveLength(1);
     expect(tab2.runSync(() => core2.loadRecords(window.localStorage, TEST_PASSPHRASE, harness!.now(), WALLET_B))).toHaveLength(0);
 
@@ -400,7 +400,7 @@ describe("Multi-tab coordination harness & primitives", () => {
     expect(ticket.signal.aborted).toBe(false);
 
     // Tab A broadcasts wallet switch to WALLET_B
-    const chA = tabA.runSync(() => syncA.createCrossTabSync(() => {}));
+    const chA = tabA.runSync(() => syncA.createCrossTabSync(() => { }));
     chA.broadcast({ type: "wallet_changed", address: WALLET_B, timestamp: harness.now() });
 
     // Deliver the cross-tab broadcast

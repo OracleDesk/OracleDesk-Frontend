@@ -1,7 +1,9 @@
 "use client";
 import { Icon, type IconName } from "@/components/ui/icon";
 
-import React from "react";
+import React, { useState } from "react";
+import { LiveRegion } from "@/components/ui/live-region";
+import { UsdcReceivePanel, UsdcSendDialog } from "@/components/portfolio/usdc-wallet-actions";
 import { useWallet } from "@/lib/contexts/WalletContext";
 import { useViewedAddress } from "@/lib/hooks/useViewedAddress";
 import { useUsdcBalance } from "@/lib/hooks/useStellar";
@@ -112,6 +114,11 @@ export default function WalletsPage() {
   const { viewed, isWatching } = useViewedAddress();
   const activeAddress = viewed ?? address;
   const balance = useUsdcBalance(activeAddress);
+  const [panel, setPanel] = useState<"send" | "receive" | null>(null);
+  const [announcement, setAnnouncement] = useState<string | null>(null);
+  const disabledReason = isWatching ? "Viewing another address (read-only)" :
+    isWrongNetwork ? "Wrong network" : !isConnected || !address ? "Connect a wallet" : undefined;
+
 
   const formattedBalance =
     balance.data !== undefined ? formatUsdc(balance.data, { minDecimals: 2, maxDecimals: 2, grouping: true }) : "0.00";
@@ -127,13 +134,17 @@ export default function WalletsPage() {
         <div className="flex gap-3">
           <button 
             className="bg-surface-container-high text-primary px-6 py-2.5 rounded font-label-caps text-label-caps hover:bg-surface-variant transition-colors border border-outline-variant"
-            onClick={() => alert("Withdraw functionality coming soon.")}
+            disabled={Boolean(disabledReason)}
+            aria-describedby={disabledReason ? "wallet-action-reason" : undefined}
+            onClick={() => setPanel("send")}
           >
             WITHDRAW USDC
           </button>
           <button 
             className="bg-primary text-primary-foreground px-6 py-2.5 rounded font-label-caps text-label-caps hover:brightness-110 active:opacity-80 transition-all shadow-sm"
-            onClick={() => alert("Deposit functionality coming soon.")}
+            disabled={Boolean(disabledReason)}
+            aria-describedby={disabledReason ? "wallet-action-reason" : undefined}
+            onClick={() => setPanel("receive")}
           >
             DEPOSIT USDC
           </button>
@@ -281,6 +292,14 @@ export default function WalletsPage() {
           </div>
         </div>
       </div>
+      {disabledReason && <span className="sr-only" id="wallet-action-reason">{disabledReason}</span>}
+      {panel === "send" && address && !disabledReason && (
+        <UsdcSendDialog address={address} onClose={() => setPanel(null)} onAnnounce={setAnnouncement} />
+      )}
+      {panel === "receive" && activeAddress && !disabledReason && (
+        <UsdcReceivePanel address={activeAddress} onClose={() => setPanel(null)} onAnnounce={setAnnouncement} />
+      )}
+      <LiveRegion message={announcement} />
     </main>
   );
 }

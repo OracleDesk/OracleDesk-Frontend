@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { SAC_ERRORS } from "@/lib/errors/sac-errors";
 import fc from "fast-check";
 import { StrKey, xdr } from "@stellar/stellar-sdk";
 import { CONTRACTS } from "../config";
@@ -80,6 +81,17 @@ describe("describeError fuzz", () => {
     );
   });
 
+  it("never finds a contract error in dictionaries that merely mention table names", () => {
+    const name = fc.constantFrom("Paused", "Unauthorized", "Overflow", "InvalidAmount", "AlreadyClaimed");
+    const key = fc.string().filter((k) => k !== "error");
+    fc.assert(
+      fc.property(fc.dictionary(key, name), (obj) => {
+        expect(describeError(obj).kind).not.toBe("contract");
+      }),
+      { numRuns: 300 },
+    );
+  });
+
   it("never maps a SAC code through market-core's table", () => {
     fc.assert(
       fc.property(fc.integer({ min: 0, max: 30 }), (code) => {
@@ -87,14 +99,10 @@ describe("describeError fuzz", () => {
           contract: "marketCore",
           simulation: { events: [event("usdc", code)] },
         });
-        if (code === 10) expect(described.kind).toBe("insufficient-balance");
-        else if (code === 13) expect(described.kind).toBe("no-trustline");
-        else {
-          expect(described.kind).toBe("contract");
-          expect(described.contract).toBe("usdc");
-          expect(described.code).not.toBe("InsufficientShares");
-          expect(described.code).not.toBe("SlippageExceeded");
-        }
+        expect(described.kind).toBe(SAC_ERRORS[code]?.kind ?? "contract");
+        expect(described.contract).toBe("usdc");
+        expect(described.code).not.toBe("InsufficientShares");
+        expect(described.code).not.toBe("SlippageExceeded");
       }),
       { numRuns: 50 },
     );

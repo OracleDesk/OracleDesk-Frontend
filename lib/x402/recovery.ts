@@ -44,6 +44,7 @@ export interface JournalEntry {
   createdAt: number;
   updatedAt: number;
   settlementTxHash?: string;
+  settlementEvidence?: "header" | "header-unverified" | "absent" | "malformed" | "failed";
   /** On-chain trace hash the delivered content was checked against. Content itself is never stored. */
   contentHash?: string;
 }
@@ -485,6 +486,45 @@ export function authSignatures(tx: Transaction | FeeBumpTransaction): AuthSignat
  * `PAYMENT-SIGNATURE` header (base64 JSON PaymentPayload whose
  * `payload.transaction` is the signed transaction XDR).
  */
+export class PaymentPayloadValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PaymentPayloadValidationError";
+  }
+}
+
+export function validateSignedPaymentHeader(
+  header: string,
+  requirement: { network: string; asset: string; payTo: string; amount: string },
+  payer: string,
+): { nonce: string; expirationLedger: number } {
+  const payload = decodePaymentSignatureHeader(header);
+  if (payload.accepted.network !== requirement.network) {
+    throw new PaymentPayloadValidationError("Signed payment network does not match requirement");
+  }
+  if (payload.accepted.asset !== requirement.asset) {
+    throw new PaymentPayloadValidationError("Signed payment asset does not match requirement");
+  }
+  if (payload.accepted.payTo !== requirement.payTo) {
+    throw new PaymentPayloadValidationError("Signed payment recipient does not match requirement");
+  }
+  if (payload.accepted.amount !== requirement.amount) {
+    throw new PaymentPayloadValidationError("Signed payment amount does not match requirement");
+  }
+  const transaction = payload.payload.transaction;
+  const passphrase = STELLAR_NETWORK_TO_PASSPHRASE.get(payload.accepted.network);
+  if (typeof transaction !== "string" || !passphrase) {
+    throw new PaymentPayloadValidationError("Signed payment is missing a valid Stellar transaction");
+  }
+  const tx = TransactionBuilder.fromXDR(transaction, passphrase);
+  const sigs = authSignatures(tx);
+  const own = sigs.find((sig) => sig.address === payer);
+  if (!own) {
+    throw new PaymentPayloadValidationError("Signed payment lacks a payer authorization entry");
+  }
+  return { nonce: own.nonce, expirationLedger: own.expirationLedger };
+}
+
 export function inspectPaymentHeader(header: string, payer: string): { nonce?: string; expirationLedger?: number } {
   try {
     const payload = decodePaymentSignatureHeader(header);

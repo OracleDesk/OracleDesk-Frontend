@@ -81,6 +81,9 @@ export function updatePending(txHash: string, patch: Partial<PendingPayment>): v
   const map = readAll();
   const existing = map[key];
   if (!existing) return;
+  if (existing.state === "verified" && patch.state && patch.state !== "verified") {
+    return;
+  }
   map[key] = { ...existing, ...patch, txHash: key };
   writeAll(map);
 }
@@ -103,4 +106,8 @@ export function removePending(txHash: string): void {
 /** A payment still needs the user's attention or a retry; the purchase button stays blocked. */
 export function isUnfinishedPayment(entry: PendingPayment): boolean {
   return entry.state !== "verified" && entry.state !== "failed-terminal";
+}
+
+export function pendingPaymentsKeyV2(networkHash: string, wallet: string): string {
+  return `oracledesk_pending_payments_v2:${networkHash}:${wallet}`;
 }

@@ -60,8 +60,15 @@ const onChainFns = new Set(
 const CAPABILITIES = {
   "marketCore.core": { contract: "marketCore", fns: ["buy","sell","redeem","get_market","get_position","quote_buy","quote_sell","get_config","market_count","claim_pool_remainder"] },
   "marketCore.buyV2": { contract: "marketCore", fns: ["buy_v2","sell_v2"] },
-  "marketCore.sellShares": { contract: "marketCore", fns: ["sell_shares","quote_sell_shares"] },
-  "marketCore.splitMerge": { contract: "marketCore", fns: ["split","merge"] },
+  "marketCore.redeemMany": { contract: "marketCore", fns: ["redeem_many", "max_batch"] },
+  "marketCore.lifecycle": {
+    contract: "marketCore",
+    fns: ["redeem_deadline", "settle_state", "finalize_market", "get_market_view"],
+  },
+  "marketCore.twap": { contract: "marketCore", fns: ["twap", "observe", "price_cumulative"] },
+  "marketCore.lp": { contract: "marketCore", fns: ["claim_lp_fees", "transfer_lp", "claim_pool_remainders"] },
+  "marketCore.transferPosition": { contract: "marketCore", fns: ["transfer_position"] },
+  "resolver.liveness": { contract: "resolver", fns: ["resolution_deadline", "expire_market", "open_fallback"] },
   "marketCore.breaker": { contract: "marketCore", fns: ["breaker_state","would_trip"] },
   "registry.core": { contract: "reasoningRegistry", fns: ["get_trace","trace_count"] },
   "registry.chainedTraces": { contract: "reasoningRegistry", fns: ["publish_chained_trace","get_trace_link","agent_chain_head"] },

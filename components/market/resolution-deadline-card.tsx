@@ -1,5 +1,6 @@
 "use client";
 
+import { useRequiredTxReview } from "@/components/tx-review";
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
@@ -21,8 +22,9 @@ import {
 import { useLedgerNow } from "@/lib/stellar/ledger-clock";
 import { settleValue } from "@/lib/stellar/generated/fpmm";
 import { formatUsdcDisplay } from "@/lib/format/money";
-import { supportsExpiryAndFallback, type ExpiryEffect } from "@/lib/stellar/resolution-deadline";
+import type { ExpiryEffect } from "@/lib/stellar/resolution-deadline";
 import { userMessage } from "@/lib/errors/display";
+import { useContractCapabilities } from "@/lib/stellar/contract-check";
 import { Term } from "@/components/ui/term";
 
 function formatCountdown(targetSec: bigint, nowSec: number | null, uncertaintySec: number): string {
@@ -49,6 +51,7 @@ export function ResolutionDeadlineCard({
 }: {
   onChainMarketId: bigint | string | null | undefined;
 }) {
+  const capabilities = useContractCapabilities();
   const { address } = useWalletAddress();
   const { isWatching } = useViewedAddress();
   const ledger = useLedgerNow();
@@ -57,6 +60,7 @@ export function ResolutionDeadlineCard({
   const expireMut = useExpireMarket();
   const fallbackMut = useOpenFallback();
   const redeemMut = useRedeem();
+  const { review, dialog } = useRequiredTxReview();
 
   const [confirmMode, setConfirmMode] = useState<"expire" | "fallback" | null>(null);
   const [doneEffect, setDoneEffect] = useState<ExpiryEffect | null>(null);
@@ -73,7 +77,7 @@ export function ResolutionDeadlineCard({
   const activePreview = activeMode === "expire" ? expirePreview.data : activeMode === "fallback" ? fallbackPreview.data : undefined;
 
   const holderPayout = useMemo(() => {
-    const pos = position.data?.value;
+    const pos = position.data;
     if (!pos || !activePreview?.ok) return null;
     if (activePreview.effect.kind === "void") {
       return settleValue("void", pos.yes, pos.no);
@@ -84,7 +88,7 @@ export function ResolutionDeadlineCard({
     return null;
   }, [position.data, activePreview]);
 
-  if (!onChainMarketId || !supportsExpiryAndFallback()) return null;
+  if (!onChainMarketId || capabilities.state !== "ready" || !capabilities.has("resolver.liveness")) return null;
   if (!view || view.phase === "terminal" || view.phase === "open") return null;
 
   const canWrite = Boolean(address) && !isWatching;
@@ -93,16 +97,19 @@ export function ResolutionDeadlineCard({
     if (!activeMode || !activePreview?.ok) return;
     setActionError(null);
     try {
+      setConfirmMode(null);
       if (activeMode === "expire") {
         const res = await expireMut.mutateAsync({
           marketId: onChainMarketId,
           expectedEffect: activePreview.effect,
+          review,
         });
         setDoneEffect(res.effect);
       } else {
         const res = await fallbackMut.mutateAsync({
           marketId: onChainMarketId,
           expectedEffect: activePreview.effect,
+          review,
         });
         setDoneEffect(res.effect);
       }
@@ -207,6 +214,7 @@ export function ResolutionDeadlineCard({
         </div>
       )}
 
+      {dialog}
       <Dialog open={confirmMode !== null} onOpenChange={(open) => { if (!open) setConfirmMode(null); }}>
         <DialogContent>
           <DialogTitle>

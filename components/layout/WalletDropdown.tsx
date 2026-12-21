@@ -169,7 +169,10 @@ const WalletDropdownBody = () => {
               <div className="mt-2 flex items-baseline gap-1">
                 <span className="text-sm font-bold text-on-surface font-data-mono">{xlmText}</span>
                 <span className="text-xs font-bold text-on-surface-variant uppercase">XLM</span>
-                <span className="ms-1 text-[10px] text-on-surface-variant">{t("wallet.feesAndReserve")}</span>
+                <span className="ml-1 text-[10px] text-on-surface-variant">(fees and reserve)</span>
+                {reserve.data?.baseReserveSource === "default" && (
+                  <span className="ml-1 text-[10px] text-on-surface-variant">estimated</span>
+                )}
               </div>
             )}
             {notActivated && (

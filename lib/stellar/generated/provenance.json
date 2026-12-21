@@ -1,5 +1,5 @@
 {
-  "contractsCommit": "658c61c333992f84ac506bea1aa7b67794e00bbf",
+  "contractsCommit": "cbb427acafb4dafddaf7c1c20ddd8384b9cb132b",
   "files": {
     "market-core.ts": "oracledesk-stellar/packages/bindings/market-core/src/index.ts",
     "treasury.ts": "oracledesk-stellar/packages/bindings/treasury/src/index.ts",

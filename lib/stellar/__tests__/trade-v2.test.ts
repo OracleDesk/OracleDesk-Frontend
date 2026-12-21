@@ -135,16 +135,44 @@ describe("trade-v2 capability detection & legacy fallback", () => {
     });
   });
 
-  it("falls back safely to legacy when forced or when RPC detection fails", async () => {
+  it("reuses the spec for one Wasm hash and detects a different hash after upgrade", async () => {
+    const hashV2 = Buffer.alloc(32, 1);
+    const hashLegacy = Buffer.alloc(32, 2);
+    let current = hashV2;
+    const getLedgerEntries = vi.fn(async (key: xdr.LedgerKey) => {
+      if (key.switch().name === "contractData") {
+        return {
+          latestLedger: 100,
+          entries: [{ val: { contractData: () => ({ val: () => ({
+            instance: () => ({ executable: () => xdr.ContractExecutable.contractExecutableWasm(current) }),
+          }) }) } }],
+        };
+      }
+      const names = key.contractCode().hash().equals(hashV2) ? ["buy_v2", "sell_v2"] : ["buy", "sell"];
+      const name = Buffer.from("contractspecv0");
+      const payload = Buffer.concat([Buffer.from([name.length]), name, ...names.map((fn) => makeFuncSpecEntry(fn).toXDR())]);
+      const wasm = Buffer.concat([Buffer.from([0, 97, 115, 109, 1, 0, 0, 0, 0, payload.length]), payload]);
+      return { entries: [{ val: { contractCode: () => ({ code: () => wasm }) } }] };
+    });
+    const server = { getLedgerEntries } as unknown as NonNullable<Parameters<typeof detectMarketCoreTradeV2>[0]>;
+    expect(await detectMarketCoreTradeV2(server, undefined, false)).toMatchObject({ state: "v2" });
+    expect(await detectMarketCoreTradeV2(server, undefined, false)).toMatchObject({ state: "v2" });
+    expect(getLedgerEntries).toHaveBeenCalledTimes(3);
+    current = hashLegacy;
+    expect(await detectMarketCoreTradeV2(server, undefined, false)).toMatchObject({ state: "legacy" });
+    expect(getLedgerEntries).toHaveBeenCalledTimes(5);
+  });
+
+  it("distinguishes forced legacy from an inconclusive RPC failure", async () => {
     const failingServer = {
       getLedgerEntries: vi.fn().mockRejectedValue(new Error("RPC offline")),
     };
     const forced = await detectMarketCoreTradeV2(failingServer, "CC4MMHWZ6ZRYAOQRR42KIIWNEZNFM4CWQ5Y4NNWTWNRUYH2O7E3SRK2O", true);
-    expect(forced).toMatchObject({ supported: false, reason: "forced-legacy" });
+    expect(forced).toMatchObject({ state: "legacy", supported: false, reason: "forced-legacy" });
     expect(failingServer.getLedgerEntries).not.toHaveBeenCalled();
 
     const failed = await detectMarketCoreTradeV2(failingServer, "CC4MMHWZ6ZRYAOQRR42KIIWNEZNFM4CWQ5Y4NNWTWNRUYH2O7E3SRK2O", false);
-    expect(failed.supported).toBe(false);
+    expect(failed).toMatchObject({ state: "unknown", supported: false });
     expect(failed.reason).toContain("RPC offline");
   });
 });

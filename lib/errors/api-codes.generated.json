@@ -1,87 +1,1432 @@
 {
-  "extractedFromDoc": [
-    "ADMIN_OP_EXPIRED",
-    "ADMIN_OP_HASH_MISMATCH",
-    "ADMIN_OP_NOT_READY",
-    "ADMIN_OP_NOT_SIGNABLE",
-    "ALLOWANCE_DAILY_LIMIT",
-    "CHAIN_ERROR",
-    "CHAIN_READ_FAILED",
-    "CHALLENGE_EXPIRED",
-    "CHALLENGE_NOT_FOUND",
-    "CHALLENGE_SIGNATURE_INVALID",
-    "FORBIDDEN",
-    "INVALID_ADDRESS",
-    "INVALID_CHALLENGE",
-    "INVALID_MARKET_ID",
-    "INVALID_TOKEN",
-    "IPFS_RETRIEVAL_FAILED",
-    "MARKET_NOT_FOUND",
-    "MARKET_NOT_ON_CHAIN",
-    "NO_EDGE",
-    "PAYMENT_ALREADY_USED",
-    "PAYMENT_FAILED",
-    "PAYMENT_INSUFFICIENT",
-    "PAYMENT_NOT_FOUND",
-    "PAYMENT_WRONG_RECIPIENT",
-    "PAYMENT_WRONG_SENDER",
-    "PAYMENT_WRONG_TOKEN",
-    "PREFLIGHT_FAILED",
-    "RATE_LIMITED",
-    "SIMULATION_FAILED",
-    "STEP_UP_REQUIRED",
-    "TESTNET_ONLY",
-    "TOKEN_EXPIRED",
-    "TRACE_NOT_FOUND",
-    "TRACE_NOT_PUBLISHED",
-    "UNAUTHORIZED",
-    "UNSUPPORTED_ADMIN_KIND",
-    "VALIDATION_ERROR"
-  ],
+  "backendCommit": "3a2a1b0411fde860341d86c8b7a71294ec8f6bb8",
+  "codes": {
+    "ADMIN_NOT_FOUND": {
+      "statuses": [
+        404
+      ]
+    },
+    "ADMIN_OP_EXPIRED": {
+      "statuses": [
+        410
+      ]
+    },
+    "ADMIN_OP_HASH_MISMATCH": {
+      "statuses": [
+        409
+      ]
+    },
+    "ADMIN_OP_NOT_CANCELLABLE": {
+      "statuses": [
+        409
+      ]
+    },
+    "ADMIN_OP_NOT_FOUND": {
+      "statuses": [
+        404
+      ]
+    },
+    "ADMIN_OP_NOT_READY": {
+      "statuses": [
+        409
+      ]
+    },
+    "ADMIN_OP_NOT_SIGNABLE": {
+      "statuses": [
+        409
+      ]
+    },
+    "ADMIN_STATE_UNAVAILABLE": {
+      "statuses": [
+        503
+      ]
+    },
+    "AGENT_CONTROL_UNAVAILABLE": {
+      "statuses": [
+        503
+      ]
+    },
+    "AGENT_NOT_ACTIVE": {
+      "statuses": [
+        409
+      ]
+    },
+    "AGENT_NOT_CONFIGURED": {
+      "statuses": [
+        503
+      ]
+    },
+    "AGENT_PAUSED": {
+      "statuses": [
+        423
+      ]
+    },
+    "ALERT_NOT_FOUND": {
+      "statuses": [
+        404
+      ]
+    },
+    "ALERT_NOT_OPEN": {
+      "statuses": [
+        409
+      ]
+    },
+    "ALLOWANCE_DAILY_LIMIT": {
+      "statuses": [
+        403
+      ]
+    },
+    "ALLOWANCE_NONCE_REUSED": {
+      "statuses": [
+        409
+      ]
+    },
+    "ALLOWANCE_PER_TRACE_LIMIT": {
+      "statuses": [
+        403
+      ]
+    },
+    "ALLOWANCE_RESERVATION_COMMITTED": {
+      "statuses": [
+        409
+      ]
+    },
+    "ALLOWANCE_RESERVATION_NOT_FOUND": {
+      "statuses": [
+        404
+      ]
+    },
+    "ALREADY_ATTESTED": {
+      "statuses": [
+        409
+      ]
+    },
+    "ALREADY_FINALIZED": {
+      "statuses": [
+        409
+      ]
+    },
+    "ARCHIVED_ENTRY": {
+      "statuses": [
+        410
+      ]
+    },
+    "ATTESTATION_FAILED": {
+      "statuses": [
+        422
+      ]
+    },
+    "ATTESTATION_IN_FLIGHT": {
+      "statuses": [
+        409
+      ]
+    },
+    "AUTHENTICATION_FAILED": {
+      "statuses": [
+        400
+      ]
+    },
+    "AUTH_IP_LIMIT": {
+      "statuses": [
+        429
+      ]
+    },
+    "AUTH_UNAVAILABLE": {
+      "statuses": [
+        503
+      ]
+    },
+    "BREAKER_WOULD_TRIP": {
+      "statuses": [
+        409
+      ]
+    },
+    "BROADCAST_FAILED": {
+      "statuses": [
+        502
+      ]
+    },
+    "BROADCAST_REJECTED": {
+      "statuses": [
+        422
+      ]
+    },
+    "BUILD_FAILED": {
+      "statuses": [
+        502
+      ]
+    },
+    "CALIBRATION_IN_PROGRESS": {
+      "statuses": [
+        409
+      ]
+    },
+    "CANNOT_CANCEL_AFTER_PIN": {
+      "statuses": [
+        400
+      ]
+    },
+    "CAPABILITY_UNAVAILABLE": {
+      "statuses": [
+        501
+      ]
+    },
+    "CHAIN_ERROR": {
+      "statuses": [
+        502
+      ]
+    },
+    "CHAIN_EVENT_UNDECODABLE": {
+      "statuses": [
+        502
+      ]
+    },
+    "CHAIN_META_UNSUPPORTED": {
+      "statuses": [
+        502
+      ]
+    },
+    "CHAIN_PENDING": {
+      "statuses": [
+        502
+      ]
+    },
+    "CHAIN_READ_FAILED": {
+      "statuses": [
+        502
+      ]
+    },
+    "CHAIN_READ_INCOMPLETE": {
+      "statuses": [
+        502
+      ]
+    },
+    "CHAIN_READ_INCONSISTENT": {
+      "statuses": [
+        502
+      ]
+    },
+    "CHAIN_TX_EXPIRED": {
+      "statuses": [
+        504
+      ]
+    },
+    "CHAIN_TX_FAILED": {
+      "statuses": [
+        502
+      ]
+    },
+    "CHAIN_TX_HASH_MISMATCH": {
+      "statuses": [
+        502
+      ]
+    },
+    "CHAIN_WRITE_CANCELLED": {
+      "statuses": [
+        502
+      ]
+    },
+    "CHALLENGE_EXPIRED": {
+      "statuses": [
+        401
+      ]
+    },
+    "CHALLENGE_NOT_FOUND": {
+      "statuses": [
+        401
+      ]
+    },
+    "CHALLENGE_SIGNATURE_INVALID": {
+      "statuses": [
+        401
+      ]
+    },
+    "CLIENT_ABORTED": {
+      "statuses": [
+        499
+      ]
+    },
+    "CONFLICT": {
+      "statuses": [
+        409
+      ]
+    },
+    "CONFLICTING_ATTESTATION": {
+      "statuses": [
+        409
+      ]
+    },
+    "CONTRACT_BINDING_OUTDATED": {
+      "statuses": [
+        503
+      ]
+    },
+    "COPY_TRADE_ALREADY_CONFIRMED": {
+      "statuses": [
+        409
+      ]
+    },
+    "COPY_TRADE_AMBIGUOUS_EVENTS": {
+      "statuses": [
+        422
+      ]
+    },
+    "COPY_TRADE_AMOUNT_EXCEEDED": {
+      "statuses": [
+        422
+      ]
+    },
+    "COPY_TRADE_INVALID_EVENT": {
+      "statuses": [
+        422
+      ]
+    },
+    "COPY_TRADE_INVALID_STATE": {
+      "statuses": [
+        400
+      ]
+    },
+    "COPY_TRADE_LIMIT_REACHED": {
+      "statuses": [
+        429
+      ]
+    },
+    "COPY_TRADE_NOT_A_BUY": {
+      "statuses": [
+        422
+      ]
+    },
+    "COPY_TRADE_NOT_FOUND": {
+      "statuses": [
+        404
+      ]
+    },
+    "COPY_TRADE_NO_TRADE_EVENT": {
+      "statuses": [
+        422
+      ]
+    },
+    "COPY_TRADE_PENDING": {
+      "statuses": [
+        202
+      ]
+    },
+    "COPY_TRADE_STATE_CHANGED": {
+      "statuses": [
+        409
+      ]
+    },
+    "COPY_TRADE_TX_ALREADY_USED": {
+      "statuses": [
+        409
+      ]
+    },
+    "COPY_TRADE_TX_FAILED": {
+      "statuses": [
+        422
+      ]
+    },
+    "COPY_TRADE_TX_HASH_MISMATCH": {
+      "statuses": [
+        422
+      ]
+    },
+    "COPY_TRADE_WRONG_MARKET": {
+      "statuses": [
+        422
+      ]
+    },
+    "COPY_TRADE_WRONG_SIDE": {
+      "statuses": [
+        422
+      ]
+    },
+    "COPY_TRADE_WRONG_TRADER": {
+      "statuses": [
+        422
+      ]
+    },
+    "CREATION_ALREADY_CLAIMED": {
+      "statuses": [
+        409
+      ]
+    },
+    "DATA_INTEGRITY_VIOLATION": {
+      "statuses": [
+        500
+      ]
+    },
+    "DISPUTE_NOT_FOUND": {
+      "statuses": [
+        404
+      ]
+    },
+    "EDGE_CONSUMED": {
+      "statuses": [
+        409
+      ]
+    },
+    "EMBEDDING_UNAVAILABLE": {
+      "statuses": [
+        503
+      ]
+    },
+    "ENTITLEMENT_KEYS_UNAVAILABLE": {
+      "statuses": [
+        503
+      ]
+    },
+    "EVIDENCE_CONTEXT_MISSING": {
+      "statuses": [
+        409
+      ]
+    },
+    "EVIDENCE_FETCH_FAILED": {
+      "statuses": [
+        502
+      ]
+    },
+    "EVIDENCE_NOT_FOUND": {
+      "statuses": [
+        404
+      ]
+    },
+    "EVIDENCE_TOO_LARGE": {
+      "statuses": [
+        413
+      ]
+    },
+    "EVIDENCE_TRACE_REQUIRED": {
+      "statuses": [
+        409
+      ]
+    },
+    "EVIDENCE_URL_BLOCKED": {
+      "statuses": [
+        400
+      ]
+    },
+    "EXIT_ILLIQUID": {
+      "statuses": [
+        409
+      ]
+    },
+    "EXIT_PLAN_UNVERIFIED": {
+      "statuses": [
+        409
+      ]
+    },
+    "EXPIRED_REQUEST": {
+      "statuses": [
+        401
+      ]
+    },
+    "EXTRA_SIGNERS_REQUIRED": {
+      "statuses": [
+        422
+      ]
+    },
+    "FEATURE_DISABLED": {
+      "statuses": [
+        503
+      ]
+    },
+    "FEE_BUMP_CAP_EXCEEDED": {
+      "statuses": [
+        422
+      ]
+    },
+    "FEE_BUMP_FEE_MISMATCH": {
+      "statuses": [
+        500
+      ]
+    },
+    "FEE_BUMP_NOT_ALLOWED": {
+      "statuses": [
+        400
+      ]
+    },
+    "FEE_BUMP_NO_SIGNER": {
+      "statuses": [
+        500
+      ]
+    },
+    "FEE_SPEND_BUDGET_EXCEEDED": {
+      "statuses": [
+        429
+      ]
+    },
+    "FINDING_NOT_FOUND": {
+      "statuses": [
+        404
+      ]
+    },
+    "FORBIDDEN": {
+      "statuses": [
+        403
+      ]
+    },
+    "FOREIGN_COPY_NOT_FOUND": {
+      "statuses": [
+        404
+      ]
+    },
+    "GENERATION_IN_PROGRESS": {
+      "statuses": [
+        409
+      ]
+    },
+    "GUARDIAN_MISMATCH": {
+      "statuses": [
+        409
+      ]
+    },
+    "GUARDIAN_NOT_CONFIGURED": {
+      "statuses": [
+        503
+      ]
+    },
+    "HEDGE_MARKET_NOT_FOUND": {
+      "statuses": [
+        404
+      ]
+    },
+    "IDEMPOTENCY_IN_PROGRESS": {
+      "statuses": [
+        409
+      ]
+    },
+    "IDEMPOTENCY_KEY_INVALID": {
+      "statuses": [
+        400
+      ]
+    },
+    "IDEMPOTENCY_KEY_MISMATCH": {
+      "statuses": [
+        422
+      ]
+    },
+    "IDEMPOTENCY_KEY_REQUIRED": {
+      "statuses": [
+        400
+      ]
+    },
+    "IDEMPOTENCY_RESPONSE_UNAVAILABLE": {
+      "statuses": [
+        409
+      ]
+    },
+    "IMPACT_TOO_HIGH": {
+      "statuses": [
+        422
+      ]
+    },
+    "INSUFFICIENT_EDGE": {
+      "statuses": [
+        400
+      ]
+    },
+    "INSUFFICIENT_HEDGE_LIQUIDITY": {
+      "statuses": [
+        400
+      ]
+    },
+    "INTERNAL_ERROR": {
+      "statuses": [
+        500
+      ]
+    },
+    "INTERNAL_SERVER_ERROR": {
+      "statuses": [
+        500
+      ]
+    },
+    "INVALID_ADDRESS": {
+      "statuses": [
+        400
+      ]
+    },
+    "INVALID_AGENT": {
+      "statuses": [
+        400
+      ]
+    },
+    "INVALID_ALLOWANCE": {
+      "statuses": [
+        400
+      ]
+    },
+    "INVALID_AMOUNT": {
+      "statuses": [
+        400
+      ]
+    },
+    "INVALID_CHALLENGE": {
+      "statuses": [
+        400,
+        401
+      ]
+    },
+    "INVALID_CONFIDENCE_INTERVAL": {
+      "statuses": [
+        422
+      ]
+    },
+    "INVALID_DESTINATION": {
+      "statuses": [
+        400
+      ]
+    },
+    "INVALID_ENVELOPE_KIND": {
+      "statuses": [
+        400
+      ]
+    },
+    "INVALID_EVIDENCE_URL": {
+      "statuses": [
+        400
+      ]
+    },
+    "INVALID_FRACTION": {
+      "statuses": [
+        400
+      ]
+    },
+    "INVALID_HOME_DOMAIN": {
+      "statuses": [
+        400
+      ]
+    },
+    "INVALID_JOB_ID": {
+      "statuses": [
+        400
+      ]
+    },
+    "INVALID_KEY": {
+      "statuses": [
+        400
+      ]
+    },
+    "INVALID_LLM_JSON": {
+      "statuses": [
+        422
+      ]
+    },
+    "INVALID_MARKET_ID": {
+      "statuses": [
+        400
+      ]
+    },
+    "INVALID_MARK_AGE": {
+      "statuses": [
+        400
+      ]
+    },
+    "INVALID_MEMO": {
+      "statuses": [
+        400
+      ]
+    },
+    "INVALID_POOL": {
+      "statuses": [
+        400
+      ]
+    },
+    "INVALID_RECEIPT_DOCUMENT": {
+      "statuses": [
+        400
+      ]
+    },
+    "INVALID_RECEIPT_JWS": {
+      "statuses": [
+        400
+      ]
+    },
+    "INVALID_RECEIPT_SIGNATURE": {
+      "statuses": [
+        401
+      ]
+    },
+    "INVALID_SIGNATURE": {
+      "statuses": [
+        401
+      ]
+    },
+    "INVALID_SIGNED_XDR": {
+      "statuses": [
+        400
+      ]
+    },
+    "INVALID_SOURCE": {
+      "statuses": [
+        400
+      ]
+    },
+    "INVALID_STATUS": {
+      "statuses": [
+        400
+      ]
+    },
+    "INVALID_TOKEN": {
+      "statuses": [
+        401
+      ]
+    },
+    "INVALID_TRACE_ID": {
+      "statuses": [
+        400
+      ]
+    },
+    "IPFS_CID_HASH_CONFLICT": {
+      "statuses": [
+        409
+      ]
+    },
+    "IPFS_CONTENT_TOO_LARGE": {
+      "statuses": [
+        413
+      ]
+    },
+    "IPFS_HASH_MISMATCH": {
+      "statuses": [
+        500
+      ]
+    },
+    "IPFS_INVALID_HASH": {
+      "statuses": [
+        400
+      ]
+    },
+    "IPFS_NON_PLAIN_DOCUMENT": {
+      "statuses": [
+        422
+      ]
+    },
+    "IPFS_NOT_CONFIGURED": {
+      "statuses": [
+        503
+      ]
+    },
+    "IPFS_NOT_FOUND": {
+      "statuses": [
+        404
+      ]
+    },
+    "IPFS_PSA_CID_REQUIRED": {
+      "statuses": [
+        400
+      ]
+    },
+    "IPFS_RESPONSE_TOO_LARGE": {
+      "statuses": [
+        413
+      ]
+    },
+    "IPFS_RETRIEVAL_FAILED": {
+      "statuses": [
+        502
+      ]
+    },
+    "IPFS_UPLOAD_FAILED": {
+      "statuses": [
+        502
+      ]
+    },
+    "JOB_NOT_FOUND": {
+      "statuses": [
+        404
+      ]
+    },
+    "JSON_TOO_COMPLEX": {
+      "statuses": [
+        413
+      ]
+    },
+    "KEK_NOT_FOUND": {
+      "statuses": [
+        500
+      ]
+    },
+    "KEY_ALREADY_BOUND": {
+      "statuses": [
+        409
+      ]
+    },
+    "LAST_SUPER_ADMIN": {
+      "statuses": [
+        409
+      ]
+    },
+    "LIMIT_PRICE_UNREACHABLE": {
+      "statuses": [
+        409
+      ]
+    },
+    "LLM_BUDGET_EXCEEDED": {
+      "statuses": [
+        429
+      ]
+    },
+    "LLM_CALL_FAILED": {
+      "statuses": [
+        500,
+        502
+      ]
+    },
+    "LLM_CIRCUIT_OPEN": {
+      "statuses": [
+        503
+      ]
+    },
+    "LLM_RATE_LIMITED": {
+      "statuses": [
+        429
+      ]
+    },
+    "LLM_STRUCTURED_OUTPUT_FAILED": {
+      "statuses": [
+        422
+      ]
+    },
+    "LLM_UNAVAILABLE": {
+      "statuses": [
+        503
+      ]
+    },
+    "MARKET_EXPOSURE_RAW_UNAVAILABLE": {
+      "statuses": [
+        503
+      ]
+    },
+    "MARKET_MISMATCH": {
+      "statuses": [
+        400
+      ]
+    },
+    "MARKET_NOT_ACTIVE": {
+      "statuses": [
+        409
+      ]
+    },
+    "MARKET_NOT_CLOSED": {
+      "statuses": [
+        409
+      ]
+    },
+    "MARKET_NOT_FOUND": {
+      "statuses": [
+        404
+      ]
+    },
+    "MARKET_NOT_ON_CHAIN": {
+      "statuses": [
+        400,
+        409
+      ]
+    },
+    "MARKET_NOT_TRADABLE": {
+      "statuses": [
+        409
+      ]
+    },
+    "MARKET_RESOLUTION_PENDING": {
+      "statuses": [
+        409
+      ]
+    },
+    "MISSING_MARKET_ID": {
+      "statuses": [
+        500
+      ]
+    },
+    "MISSING_RECEIPT_DOCUMENT": {
+      "statuses": [
+        400
+      ]
+    },
+    "MISSING_TRACE": {
+      "statuses": [
+        500
+      ]
+    },
+    "MISSING_TRACE_ID": {
+      "statuses": [
+        400
+      ]
+    },
+    "NETWORK_BUSY": {
+      "statuses": [
+        503
+      ]
+    },
+    "NOT_A_SIGNER": {
+      "statuses": [
+        403
+      ]
+    },
+    "NOT_A_SIGNER_MARKET": {
+      "statuses": [
+        409
+      ]
+    },
+    "NOT_FOUND": {
+      "statuses": [
+        404
+      ]
+    },
+    "NO_ACCESS": {
+      "statuses": [
+        403
+      ]
+    },
+    "NO_ACTIVE_WEIGHT_SET": {
+      "statuses": [
+        409
+      ]
+    },
+    "NO_EDGE": {
+      "statuses": [
+        422
+      ]
+    },
+    "NO_PENDING_PROPOSAL": {
+      "statuses": [
+        404
+      ]
+    },
+    "NO_PROPOSAL": {
+      "statuses": [
+        409
+      ]
+    },
+    "NO_USABLE_SIGNALS": {
+      "statuses": [
+        422
+      ]
+    },
+    "OUTBOX_HANDLER_FAILED": {
+      "statuses": [
+        500
+      ]
+    },
+    "OUTBOX_INVALID_STATE": {
+      "statuses": [
+        409
+      ]
+    },
+    "OUTBOX_NOT_FOUND": {
+      "statuses": [
+        404
+      ]
+    },
+    "OUTBOX_NOT_PROVABLE": {
+      "statuses": [
+        409
+      ]
+    },
+    "OUTBOX_ROW_BUSY": {
+      "statuses": [
+        409
+      ]
+    },
+    "OUTBOX_ROW_LANDED": {
+      "statuses": [
+        409
+      ]
+    },
+    "OUTBOX_RPC_UNAVAILABLE": {
+      "statuses": [
+        503
+      ]
+    },
+    "PAYMENT_ALREADY_USED": {
+      "statuses": [
+        409
+      ]
+    },
+    "PAYMENT_CLAIM_IN_PROGRESS": {
+      "statuses": [
+        409
+      ]
+    },
+    "PAYMENT_FAILED": {
+      "statuses": [
+        402
+      ]
+    },
+    "PAYMENT_INSUFFICIENT": {
+      "statuses": [
+        402
+      ]
+    },
+    "PAYMENT_INTENT_CLOSED": {
+      "statuses": [
+        409
+      ]
+    },
+    "PAYMENT_INTENT_NOT_FOUND": {
+      "statuses": [
+        404
+      ]
+    },
+    "PAYMENT_INTENT_TX_MISMATCH": {
+      "statuses": [
+        409
+      ]
+    },
+    "PAYMENT_MEMO_MISMATCH": {
+      "statuses": [
+        402
+      ]
+    },
+    "PAYMENT_NOT_FOUND": {
+      "statuses": [
+        402
+      ]
+    },
+    "PAYMENT_SUBACCOUNT_UNPROVEN": {
+      "statuses": [
+        402
+      ]
+    },
+    "PAYMENT_TRANSFER_ALREADY_CLAIMED": {
+      "statuses": [
+        409
+      ]
+    },
+    "PAYMENT_WRONG_RECIPIENT": {
+      "statuses": [
+        402
+      ]
+    },
+    "PAYMENT_WRONG_SENDER": {
+      "statuses": [
+        402
+      ]
+    },
+    "PAYMENT_WRONG_TOKEN": {
+      "statuses": [
+        400,
+        402
+      ]
+    },
+    "POLICY_LOOSENING": {
+      "statuses": [
+        422
+      ]
+    },
+    "POSITION_ACCOUNTING_RAW_MISSING": {
+      "statuses": [
+        409
+      ]
+    },
+    "POSITION_CLOSED": {
+      "statuses": [
+        409
+      ]
+    },
+    "POSITION_EXISTS": {
+      "statuses": [
+        409
+      ]
+    },
+    "POSITION_EXTERNAL": {
+      "statuses": [
+        409
+      ]
+    },
+    "POSITION_NOT_FOUND": {
+      "statuses": [
+        404
+      ]
+    },
+    "POW_INVALID": {
+      "statuses": [
+        429
+      ]
+    },
+    "POW_REQUIRED": {
+      "statuses": [
+        429
+      ]
+    },
+    "PREFLIGHT_FAILED": {
+      "statuses": [
+        422
+      ]
+    },
+    "PREPARED_TX_EXPIRED": {
+      "statuses": [
+        410
+      ]
+    },
+    "PREPARED_TX_FAILED": {
+      "statuses": [
+        409
+      ]
+    },
+    "PREPARED_TX_MISMATCH": {
+      "statuses": [
+        409
+      ]
+    },
+    "PREPARE_FAILED": {
+      "statuses": [
+        502
+      ]
+    },
+    "PREPARE_UNAVAILABLE": {
+      "statuses": [
+        501
+      ]
+    },
+    "PRICE_STALE": {
+      "statuses": [
+        503
+      ]
+    },
+    "PROPOSAL_REJECTED_BY_GUARD": {
+      "statuses": [
+        422
+      ]
+    },
+    "QUESTION_HASH_MISMATCH": {
+      "statuses": [
+        409
+      ]
+    },
+    "QUESTION_NOT_PINNED": {
+      "statuses": [
+        409
+      ]
+    },
+    "RATE_LIMITED": {
+      "statuses": [
+        429
+      ]
+    },
+    "RATE_LIMIT_UNAVAILABLE": {
+      "statuses": [
+        503
+      ]
+    },
+    "RECEIPT_CHAIN_MISMATCH": {
+      "statuses": [
+        400
+      ]
+    },
+    "RECEIPT_KEY_UNAVAILABLE": {
+      "statuses": [
+        503
+      ]
+    },
+    "RECEIPT_NOT_FOUND": {
+      "statuses": [
+        404
+      ]
+    },
+    "RECEIPT_OWNER_MISMATCH": {
+      "statuses": [
+        403
+      ]
+    },
+    "RECEIPT_SIGNING_FAILED": {
+      "statuses": [
+        500
+      ]
+    },
+    "REPLAYED_NONCE": {
+      "statuses": [
+        401
+      ]
+    },
+    "REPORT_NOT_FOUND": {
+      "statuses": [
+        404
+      ]
+    },
+    "REPORT_PERIOD_OPEN": {
+      "statuses": [
+        400
+      ]
+    },
+    "RESOLUTION_HASH_MISMATCH": {
+      "statuses": [
+        409
+      ]
+    },
+    "ROLE_NOT_FOUND": {
+      "statuses": [
+        404
+      ]
+    },
+    "RUN_NOT_FOUND": {
+      "statuses": [
+        404
+      ]
+    },
+    "RUN_NOT_RETRYABLE": {
+      "statuses": [
+        400
+      ]
+    },
+    "SCHEMA_VALIDATION_FAILED": {
+      "statuses": [
+        422
+      ]
+    },
+    "SELF_APPROVAL": {
+      "statuses": [
+        403
+      ]
+    },
+    "SEP45_UNAVAILABLE": {
+      "statuses": [
+        503
+      ]
+    },
+    "SEP7_NOT_CONFIGURED": {
+      "statuses": [
+        503
+      ]
+    },
+    "SEP7_TOKEN_INVALID": {
+      "statuses": [
+        410
+      ]
+    },
+    "SERVICE_AUTH_INVALID": {
+      "statuses": [
+        401
+      ]
+    },
+    "SERVICE_AUTH_NOT_CONFIGURED": {
+      "statuses": [
+        503
+      ]
+    },
+    "SIGNAL_SNAPSHOT_CORRUPT": {
+      "statuses": [
+        500
+      ]
+    },
+    "SIGNAL_SNAPSHOT_MISSING": {
+      "statuses": [
+        404
+      ]
+    },
+    "SIGNATURE_INVALID": {
+      "statuses": [
+        400
+      ]
+    },
+    "SIGNER_ACCOUNT_NOT_FOUND": {
+      "statuses": [
+        409
+      ]
+    },
+    "SIGNER_SIGNATURE_MISSING": {
+      "statuses": [
+        400
+      ]
+    },
+    "SIMULATION_FAILED": {
+      "statuses": [
+        422
+      ]
+    },
+    "SPEC_DRIFT_UNACKED": {
+      "statuses": [
+        409
+      ]
+    },
+    "SPEC_MISMATCH": {
+      "statuses": [
+        409
+      ]
+    },
+    "SPEC_NOT_COMMITTED": {
+      "statuses": [
+        409
+      ]
+    },
+    "SPEC_NOT_REVEALED": {
+      "statuses": [
+        409
+      ]
+    },
+    "STALE_SEQUENCE": {
+      "statuses": [
+        409
+      ]
+    },
+    "STEP_UP_REQUIRED": {
+      "statuses": [
+        403
+      ]
+    },
+    "SUBMIT_UNAVAILABLE": {
+      "statuses": [
+        501
+      ]
+    },
+    "TESTNET_ONLY": {
+      "statuses": [
+        403
+      ]
+    },
+    "TIMELOCK_ACTIVE": {
+      "statuses": [
+        422
+      ]
+    },
+    "TOKEN_EXPIRED": {
+      "statuses": [
+        401
+      ]
+    },
+    "TOO_MANY_KEYS": {
+      "statuses": [
+        409
+      ]
+    },
+    "TOO_MANY_PAYMENT_INTENTS": {
+      "statuses": [
+        429
+      ]
+    },
+    "TRACE_HASH_MISMATCH": {
+      "statuses": [
+        400
+      ]
+    },
+    "TRACE_ID_MISMATCH": {
+      "statuses": [
+        409
+      ]
+    },
+    "TRACE_KEK_UNAVAILABLE": {
+      "statuses": [
+        503
+      ]
+    },
+    "TRACE_KEY_NOT_FOUND": {
+      "statuses": [
+        404
+      ]
+    },
+    "TRACE_LOCKED": {
+      "statuses": [
+        403
+      ]
+    },
+    "TRACE_NOT_FOUND": {
+      "statuses": [
+        404
+      ]
+    },
+    "TRACE_NOT_PREPARED": {
+      "statuses": [
+        409
+      ]
+    },
+    "TRACE_NOT_PUBLISHED": {
+      "statuses": [
+        409
+      ]
+    },
+    "TRACE_NOT_TRUSTED": {
+      "statuses": [
+        409
+      ]
+    },
+    "TRACE_SIGNING_KEY_NOT_ACTIVE": {
+      "statuses": [
+        503
+      ]
+    },
+    "TRADE_DEADLINE_PASSED": {
+      "statuses": [
+        409
+      ]
+    },
+    "TRADE_FAILED": {
+      "statuses": [
+        502
+      ]
+    },
+    "TREASURY_ADMIN_UNAVAILABLE": {
+      "statuses": [
+        503
+      ]
+    },
+    "UNAUTHORIZED": {
+      "statuses": [
+        401
+      ]
+    },
+    "UNKNOWN_RECEIPT_KEY": {
+      "statuses": [
+        401
+      ]
+    },
+    "UNSUPPORTED_ADMIN_KIND": {
+      "statuses": [
+        501
+      ]
+    },
+    "UNSUPPORTED_CIPHER_ALG": {
+      "statuses": [
+        400
+      ]
+    },
+    "UNSUPPORTED_SCHEMA_VERSION": {
+      "statuses": [
+        400
+      ]
+    },
+    "UPSTREAM_SATURATED": {
+      "statuses": [
+        503
+      ]
+    },
+    "UPSTREAM_TIMEOUT": {
+      "statuses": [
+        504
+      ]
+    },
+    "USE_X402": {
+      "statuses": [
+        400
+      ]
+    },
+    "VALIDATION_ERROR": {
+      "statuses": [
+        400
+      ]
+    },
+    "WEIGHT_SET_NOT_APPROVED": {
+      "statuses": [
+        409
+      ]
+    },
+    "WEIGHT_SET_NOT_DRAFT": {
+      "statuses": [
+        409
+      ]
+    },
+    "WEIGHT_SET_NOT_FOUND": {
+      "statuses": [
+        404
+      ]
+    },
+    "WEIGHT_SET_REGRESSION": {
+      "statuses": [
+        409
+      ]
+    }
+  },
   "synthesized": [
-    "TRACE_LOCKED",
-    "BACKEND_UNREACHABLE",
-    "HTTP_UNKNOWN"
-  ],
-  "allSupported": [
-    "ADMIN_OP_EXPIRED",
-    "ADMIN_OP_HASH_MISMATCH",
-    "ADMIN_OP_NOT_READY",
-    "ADMIN_OP_NOT_SIGNABLE",
-    "ALLOWANCE_DAILY_LIMIT",
-    "CHAIN_ERROR",
-    "CHAIN_READ_FAILED",
-    "CHALLENGE_EXPIRED",
-    "CHALLENGE_NOT_FOUND",
-    "CHALLENGE_SIGNATURE_INVALID",
-    "FORBIDDEN",
-    "INVALID_ADDRESS",
-    "INVALID_CHALLENGE",
-    "INVALID_MARKET_ID",
-    "INVALID_TOKEN",
-    "IPFS_RETRIEVAL_FAILED",
-    "MARKET_NOT_FOUND",
-    "MARKET_NOT_ON_CHAIN",
-    "NO_EDGE",
-    "PAYMENT_ALREADY_USED",
-    "PAYMENT_FAILED",
-    "PAYMENT_INSUFFICIENT",
-    "PAYMENT_NOT_FOUND",
-    "PAYMENT_WRONG_RECIPIENT",
-    "PAYMENT_WRONG_SENDER",
-    "PAYMENT_WRONG_TOKEN",
-    "PREFLIGHT_FAILED",
-    "RATE_LIMITED",
-    "SIMULATION_FAILED",
-    "STEP_UP_REQUIRED",
-    "TESTNET_ONLY",
-    "TOKEN_EXPIRED",
-    "TRACE_NOT_FOUND",
-    "TRACE_NOT_PUBLISHED",
-    "UNAUTHORIZED",
-    "UNSUPPORTED_ADMIN_KIND",
-    "VALIDATION_ERROR",
-    "TRACE_LOCKED",
     "BACKEND_UNREACHABLE",
     "HTTP_UNKNOWN"
   ]

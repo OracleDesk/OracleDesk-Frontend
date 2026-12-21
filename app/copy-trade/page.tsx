@@ -7,6 +7,7 @@ import { useSubmitQueueState } from "@/lib/stellar/submit-queue";
 import { useFormErrors, ErrorSummary, FieldError, FormStatus } from "@/components/ui/form-errors";
 import { mapErrorToField } from "@/lib/forms/error-map";
 import { Term } from "@/components/ui/term";
+import { SafeText } from "@/components/safe-text";
 
 
 import React, { useState, useRef, useEffect, useCallback, Suspense } from "react";
@@ -20,9 +21,10 @@ import { useAgentControl } from "@/lib/realtime/agent-control-store";
 import { AgentPausedBanner } from "@/components/copy-trade/AgentPausedBanner";
 import { PendingCopyTrades } from "@/components/copy-trade/PendingCopyTrades";
 import { ApiError } from "@/lib/api/client";
+import { verifiedCopyEdge } from "@/lib/stellar/copy-trade-verify";
 import { userMessage } from "@/lib/errors/display";
 import { useMarket } from "@/lib/hooks/useMarkets";
-import { useQuoteBuy, useUsdcBalance, useAccountReserve, usePrepareBuy, useOnChainMarket, fetchOnChainMarketBySimulation, useUsdcTrustline, useEnableUsdc, useUsdcBalanceState, type PreparedWriteReview } from "@/lib/hooks/useStellar";
+import { useQuoteBuy, useUsdcBalance, useAccountReserve, usePrepareBuy, useOnChainMarket, fetchOnChainMarketBySimulation, useUsdcTrustline, useEnableUsdc, useUsdcBalanceState, useVerifiedTrace, type PreparedWriteReview } from "@/lib/hooks/useStellar";
 import { explorerTx, NETWORK_LABEL } from "@/lib/stellar/config";
 import { parseCopyTradeParams, routes } from "@/lib/routes";
 import { formatXlm, minOut, probabilityToBps, BPS } from "@/lib/stellar/units";
@@ -101,11 +103,13 @@ function renderTxPhase(phase: TxPhase): string | null {
     case "awaiting-signature":
       return "Waiting for your wallet…";
     case "submitting":
-      return "Sending to the network…";
+      return phase.retrying ? "Network busy, retrying…" : "Sending to the network…";
     case "pending":
       return "Waiting for a ledger…";
     case "confirmed":
       return "Transaction confirmed.";
+    case "confirmed-undecoded":
+      return "Transaction confirmed. Refresh your balance.";
     case "failed":
       return userMessage(phase.error);
     case "expired":
@@ -122,6 +126,21 @@ function useDebounced<T>(value: T, ms: number): T {
   return debounced;
 }
 
+const copyVerificationMessages = (t: ReturnType<typeof useTranslations>) => ({
+  COPY_CONTRACT_MISMATCH: t("copy.verify.COPY_CONTRACT_MISMATCH"),
+  COPY_MARKET_MISMATCH: t("copy.verify.COPY_MARKET_MISMATCH"),
+  COPY_TRACE_REFERENCE_MISMATCH: t("copy.verify.COPY_TRACE_REFERENCE_MISMATCH"),
+  COPY_OUTCOME_MISMATCH: t("copy.verify.COPY_OUTCOME_MISMATCH"),
+  COPY_AMOUNT_MISMATCH: t("copy.verify.COPY_AMOUNT_MISMATCH"),
+  COPY_WALLET_MISMATCH: t("copy.verify.COPY_WALLET_MISMATCH"),
+  COPY_QUOTE_MISMATCH: t("copy.verify.COPY_QUOTE_MISMATCH"),
+  COPY_TRACE_UNVERIFIED: t("copy.verify.COPY_TRACE_UNVERIFIED"),
+  COPY_TRACE_ACTION: t("copy.verify.COPY_TRACE_ACTION"),
+  NO_EDGE: t("copy.verify.NO_EDGE"),
+  IMPACT_TOO_HIGH: t("copy.verify.IMPACT_TOO_HIGH"),
+  TRACE_LOCKED: t("copy.verify.TRACE_LOCKED"),
+} as const);
+
 function CopyTradeContent() {
   const { address, isConnected } = useWalletAddress();
   const { isWrongNetwork } = useWalletNetwork();
@@ -136,6 +155,9 @@ function CopyTradeContent() {
 
   const traceQuery = useTrace(traceId ?? undefined);
   const trace = traceQuery.data ?? null;
+  const verifiedTraceQuery = useVerifiedTrace(trace?.onChainTraceId);
+  const verifiedTrace = verifiedTraceQuery.data;
+  const verifiedEdge = verifiedTrace && verifiedTrace.action === "Buy" ? verifiedCopyEdge(verifiedTrace) : null;
   const traceError = invalidTraceLink
     ? "This link has an invalid trace id."
     : traceQuery.isError ? "We couldn't load this reasoning trace." : null;
@@ -206,7 +228,7 @@ function CopyTradeContent() {
   );
 
   // Side comes from the trace's edge. No trace or zero edge means no trade.
-  const side: "Yes" | "No" | null = trace && trace.edge !== 0 ? (trace.edge > 0 ? "Yes" : "No") : null;
+  const side: "Yes" | "No" | null = verifiedEdge ? (verifiedEdge > 0 ? "Yes" : "No") : null;
   const buyLabel = side && onChainMarketId ? `Buy ${side} on #${onChainMarketId}` : "";
   const waitingForBuy =
     submitQueue.waiting.some((job) => job.label === buyLabel) ||
@@ -301,7 +323,7 @@ function CopyTradeContent() {
       return;
     }
     if (isWrongNetwork) {
-      setStatusMessage(t("trade.common.switchNetwork", { network: NETWORK_LABEL }));
+      setStatusMessage(t("trade.copy.switchNetwork", { network: NETWORK_LABEL }));
       return;
     }
     if (!trace || !side) {
@@ -398,6 +420,7 @@ function CopyTradeContent() {
       setStatusMessage("Recording your copy trade…");
       const result = await buy.run({
         traceId: trace.id,
+        onChainTraceId: trace.onChainTraceId,
         backendMarketId: market.id,
         marketId: onChainMarketId,
         outcome: side,
@@ -415,6 +438,12 @@ function CopyTradeContent() {
       const explorerUrl = result.txHash ? explorerTx(result.txHash) : null;
       if (explorerUrl) window.open(explorerUrl, "_blank", "noopener,noreferrer");
     } catch (error) {
+      const code = error instanceof ApiError ? error.code : error instanceof Error ? error.message.split(" ")[0] : "";
+      const messages = copyVerificationMessages(t);
+      if (Object.hasOwn(messages, code)) {
+        setStatusMessage(messages[code as keyof typeof messages]);
+        return;
+      }
       const mapped = mapErrorToField(error, {
         SlippageExceeded: "amount",
         "insufficient-balance": "amount",
@@ -474,7 +503,7 @@ function CopyTradeContent() {
                 </span>
                 <p className="font-body-md text-body-md text-on-primary-fixed-variant leading-relaxed">
                   {trace?.market?.question ? (
-                    <>Agent analysis for <span className="font-bold">{trace.market.question}</span>.</>
+                    <>Agent analysis for <SafeText text={trace.market.question} className="font-bold" />.</>
                   ) : traceError ? (
                     <>{traceError}</>
                   ) : traceId ? (
@@ -796,6 +825,13 @@ function CopyTradeContent() {
               />
               <FormStatus message={form.statusMessage} />
               <SigningIdentities keys={["marketCore", "usdc"]} compact />
+              {trace && !side && (
+                <p id="copy-verification-status" role="status" className="text-sm text-on-surface-variant">
+                  {trace.onChainTraceId && verifiedTraceQuery.isPending
+                    ? t("copy.verify.checking")
+                    : t("copy.verify.COPY_TRACE_UNVERIFIED")}
+                </p>
+              )}
               <div className="flex gap-3">
                 <button
                   className="flex-1 border border-outline text-on-surface py-4 rounded-lg font-headline-sm text-headline-sm hover:bg-surface-variant transition-all"
@@ -819,7 +855,7 @@ function CopyTradeContent() {
                     (isConnected && isUnfunded) ||
                     (isConnected && isInsufficientXlm)
                   }
-                  aria-describedby={isWatching ? "watching-copy-desc" : undefined}
+                  aria-describedby={isWatching ? "watching-copy-desc" : trace && !side ? "copy-verification-status" : undefined}
                 >
                   <Icon name="bolt" className="text-xl" />
                   {isWatching

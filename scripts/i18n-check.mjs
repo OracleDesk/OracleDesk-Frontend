@@ -14,7 +14,7 @@ const paramsFile = join(root, "lib/i18n/message-params.generated.ts");
 const args = new Set(process.argv.slice(2));
 
 /** Namespaces resolved by computed key (error codes), so a literal t("...") scan cannot see them. */
-const DYNAMIC_PREFIXES = ["errors."];
+const DYNAMIC_PREFIXES = ["errors.", "inbox.title.", "push."];
 
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
 const en = readJson(join(messagesDir, "en.json"));

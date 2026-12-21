@@ -10,6 +10,7 @@ import {
   TraceLockLostError,
   checkSettlement,
   inspectPaymentHeader,
+  validateSignedPaymentHeader,
   withTraceLock,
   type JournalEntry,
   type PaymentJournal,
@@ -66,8 +67,10 @@ export type RequirementsResult =
   | { status: "free"; body: TraceResponse }
   | { status: "payment-required"; paymentRequired: PaymentRequired; accepts: PaymentRequirements[] };
 
+export type SettlementHeaderState = "ok" | "absent" | "malformed" | "failed";
+
 export type Delivery =
-  | { kind: "delivered"; trace: TraceResponse; settlement: SettleResponse | null }
+  | { kind: "delivered"; trace: TraceResponse; settlement: SettleResponse | null; settlementHeader: SettlementHeaderState }
   /** 402 to a request that carried a payment: the payload was not accepted. */
   | { kind: "rejected"; reason: string }
   | { kind: "server-error"; httpStatus: number; reason: string }
@@ -122,11 +125,50 @@ export async function requestRequirements(onChainTraceId: string, transport: X40
   throw new X402HttpError(response.status, errorText(body, response.status));
 }
 
+export interface X402AllowList {
+  payees?: readonly string[];
+  assets?: readonly string[];
+}
+
+function parseAllowListEnv(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Verifies `requirement.payTo` and `requirement.asset` against configured
+ * allow-lists before any payment authorization is signed.
+ */
+export function assertAllowedRequirement(
+  requirement: PaymentRequirements,
+  allowList?: X402AllowList,
+): void {
+  const allowedPayees =
+    allowList?.payees ?? parseAllowListEnv(process.env.NEXT_PUBLIC_X402_ALLOWED_PAYEES);
+  const allowedAssets =
+    allowList?.assets ?? parseAllowListEnv(process.env.NEXT_PUBLIC_X402_ALLOWED_ASSETS);
+
+  if (allowedPayees.length > 0 && !allowedPayees.includes(requirement.payTo)) {
+    throw new X402HttpError(402, `The x402 payee (${requirement.payTo}) is not in the configured allow-list.`);
+  }
+  if (allowedAssets.length > 0 && !allowedAssets.includes(requirement.asset)) {
+    throw new X402HttpError(402, `The x402 asset (${requirement.asset}) is not in the configured allow-list.`);
+  }
+}
+
 /** The `exact` requirement for the configured network; throws when the service offers none. */
-export function selectRequirement(paymentRequired: PaymentRequired, network: X402Network): PaymentRequirements {
+export function selectRequirement(
+  paymentRequired: PaymentRequired,
+  network: X402Network,
+  allowList?: X402AllowList,
+): PaymentRequirements {
   const requirement = paymentRequired.accepts.find((accept) => accept.scheme === "exact" && accept.network === network);
   if (!requirement) throw new X402HttpError(402, `The x402 service doesn't accept exact payments on ${network}.`);
   if (!/^\d+$/.test(requirement.amount)) throw new X402HttpError(402, `The x402 service quoted an invalid amount (${requirement.amount}).`);
+  assertAllowedRequirement(requirement, allowList);
   return requirement;
 }
 
@@ -142,7 +184,9 @@ export async function createPaymentHeader(
   requirement: PaymentRequirements,
   signer: X402Signer,
   rpcUrl: string,
+  allowList?: X402AllowList,
 ): Promise<string> {
+  assertAllowedRequirement(requirement, allowList);
   const client = new x402Client(() => requirement).register(requirement.network, new ExactStellarScheme(signer, { url: rpcUrl }));
   return encodePaymentSignatureHeader(await client.createPaymentPayload(paymentRequired));
 }
@@ -154,12 +198,17 @@ export async function deliverWithPayment(onChainTraceId: string, paymentHeader: 
     const trace = parseTraceResponse(body);
     if (!trace) return { kind: "server-error", httpStatus: response.status, reason: "The x402 service returned an unexpected body." };
     let settlement: SettleResponse | null = null;
-    try {
-      settlement = parser.getPaymentSettleResponse(header);
-    } catch {
-      // Cross-origin reads need Access-Control-Expose-Headers: PAYMENT-RESPONSE.
+    let settlementHeader: SettlementHeaderState = "absent";
+    const rawSettleHeader = header.getHeader("PAYMENT-RESPONSE");
+    if (rawSettleHeader !== null) {
+      try {
+        settlement = parser.getPaymentSettleResponse(header);
+        settlementHeader = settlement?.success === false ? "failed" : "ok";
+      } catch {
+        settlementHeader = "malformed";
+      }
     }
-    return { kind: "delivered", trace, settlement };
+    return { kind: "delivered", trace, settlement, settlementHeader };
   }
   if (response.status === 402) {
     let reason = errorText(body, 402);

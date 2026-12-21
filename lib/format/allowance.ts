@@ -52,3 +52,24 @@ export function computeTodayUsage(events: Array<{ type: string; status?: string;
     }
   }, 0n);
 }
+
+export interface RawAllowancePayload {
+  dailyLimitRaw: string;
+  perTraceLimitRaw: string;
+}
+
+export function formatRawAllowancePayload(
+  dailyLimitRaw: bigint,
+  perTraceLimitRaw: bigint,
+): RawAllowancePayload {
+  if (dailyLimitRaw <= 0n || perTraceLimitRaw <= 0n) {
+    throw new Error("Allowance limits must be positive");
+  }
+  if (perTraceLimitRaw > dailyLimitRaw) {
+    throw new Error("Per-trace limit cannot exceed daily limit");
+  }
+  return {
+    dailyLimitRaw: dailyLimitRaw.toString(),
+    perTraceLimitRaw: perTraceLimitRaw.toString(),
+  };
+}

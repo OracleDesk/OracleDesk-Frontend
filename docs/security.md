@@ -100,3 +100,23 @@ with both `code` and `issuer`, plus `[DOCUMENTATION] ORG_NAME`).
 - **CSP allow-list**: Production issuer verification fetches only domains in
   `NEXT_PUBLIC_STELLAR_TOML_DOMAINS`; an unlisted home domain returns
   `"csp-blocked"` before making a request.
+
+## Simulation effects guard
+
+The wallet review validates the simulation from the transaction it will submit.
+User writes require ledger state changes. The guard recognizes USDC trustlines
+by their exact asset and restricts protocol bookkeeping to the invoked market
+and configured collateral.
+
+| Write | Source USDC | Market-core USDC | Position or market effect |
+| --- | --- | --- | --- |
+| Buy | −collateral in | +collateral in | One position on the selected market gains shares on the selected outcome |
+| Sell | +collateral out | −collateral out | One position on the selected market loses shares on the selected outcome |
+| Redeem | +settlement payout | −settlement payout | The selected position clears, including zero-payout redemptions |
+| USDC transfer | −amount | Recipient delta if market-core is the recipient | The recipient gains the amount and positions stay unchanged |
+| LP fees or pool remainder | +simulated payout | −simulated payout | Targeted fee bookkeeping or pool claim |
+| LP transfer | 0 | 0 | The selected market's creator changes to the reviewed recipient |
+| Expiry or fallback | 0 | 0 | The selected market and resolver state establish the outcome |
+
+USDC deltas must match for every holder. Treasury USDC stays unchanged except
+when treasury receives a reviewed USDC transfer.

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { buyBreakdown } from "../buy-breakdown";
 import { isArchivedStateError, simulateWithRestore } from "../archival";
-import { isExpiredTransaction, isFeeSurge, transactionRecoveryAdvice } from "../transaction-recovery";
+import { classifyRecovery } from "../transaction-recovery";
+import type { TxDescribedError } from "../errors";
+import type { TxPhase } from "../tx-lifecycle";
 
 describe("buy breakdown", () => {
   it("reports fee, net collateral and price impact from FPMM math", () => {
@@ -14,11 +16,17 @@ describe("buy breakdown", () => {
 });
 
 describe("transaction recovery", () => {
-  it("classifies fee surges and expiry with actionable advice", () => {
-    expect(isFeeSurge("tx_bad_seq")).toBe(true);
-    expect(transactionRecoveryAdvice("tx_bad_seq").kind).toBe("fee-bump");
-    expect(isExpiredTransaction("tx_too_late")).toBe(true);
-    expect(transactionRecoveryAdvice("tx_too_late").kind).toBe("rebuild");
+  it("uses structured result codes and phases rather than error text", () => {
+    const failed = { name: "failed", hash: "hash", error: { kind: "submission", message: "error" } } satisfies TxPhase;
+    const error = (details: Partial<TxDescribedError>): TxDescribedError => ({ kind: "unknown", message: "error", ...details });
+
+    expect(classifyRecovery(error({ resultCode: "txInsufficientFee" }), failed)).toBe("fee-bump");
+    expect(classifyRecovery(error({ submission: "try-again-later" }), failed)).toBe("fee-bump");
+    expect(classifyRecovery(error({ resultCode: "txBadSeq" }), failed)).toBe("rebuild");
+    expect(classifyRecovery(error({ resultCode: "txTooLate" }), failed)).toBe("rebuild");
+    expect(classifyRecovery(error({ message: "timeout due to insufficient fee" }), failed)).toBe("none");
+    expect(classifyRecovery(error({}), { name: "expired", hash: "hash", lastLedgerSeen: 10 })).toBe("rebuild");
+    expect(classifyRecovery(error({}), { name: "stuck", hash: "hash", sinceLedger: 10, suggestedFee: 100n })).toBe("fee-bump");
   });
 });
 

@@ -1,9 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { xdr, type rpc } from "@stellar/stellar-sdk";
-import { classifySequenceError, describeError, describeSubmission } from "../errors";
+import { contract as sdkContract, xdr, type rpc } from "@stellar/stellar-sdk";
+import { ApiError } from "@/lib/api/client";
+import { classifySequenceError, describeError, describeSubmission, toReportFields, UserFacingError } from "../errors";
+import { rememberSpecErrors } from "../spec-errors";
 import { NETWORK_LABEL } from "../config";
 
 describe("describeError", () => {
+  it("uses the verified fingerprint to disambiguate a reused market-core error number", () => {
+    for (const [fingerprint, name] of [["legacy", "Insolvent"], ["develop", "InvalidWiring"]]) {
+      const item = new xdr.ScSpecUdtErrorEnumCaseV0({ doc: "", name, value: 24 });
+      const spec = xdr.ScSpecEntry.scSpecEntryUdtErrorEnumV0(
+        new xdr.ScSpecUdtErrorEnumV0({ doc: "", lib: "", name: "Error", cases: [item] }),
+      );
+      rememberSpecErrors(fingerprint, [spec]);
+      expect(describeError("Error(Contract, #24)", { deployedSpecFingerprint: fingerprint }).code).toBe(name);
+    }
+    expect(describeError("Error(Contract, #24)", { deployedSpecFingerprint: "unknown" }).code)
+      .toBe("ContractError24");
+  });
+
   it("maps market-core contract errors by code", () => {
     const slip = describeError(new Error("HostError: Error(Contract, #12)\nEvent log: ..."));
     expect(slip).toMatchObject({
@@ -32,14 +47,22 @@ describe("describeError", () => {
     expect(marketProb.errorCode).toBe("contract.marketCore.InvalidProbability");
   });
 
-  it("resolves bare names in caller's contract first", () => {
-    const treasuryPaused = describeError("Contract failed: Paused", "treasury");
-    expect(treasuryPaused.errorCode).toBe("contract.treasury.Paused");
-    expect(treasuryPaused.message).toBe("The treasury is paused.");
+  it("resolves a binding Err in the caller's table only", () => {
+    const paused = new sdkContract.Err({ message: "Paused" });
+    expect(describeError(paused, "treasury").errorCode).toBe("contract.treasury.Paused");
+    expect(describeError(paused, "marketCore").errorCode).toBe("contract.marketCore.Paused");
+    // Unauthorized belongs to resolver and reasoning-registry, not market-core.
+    expect(describeError(new sdkContract.Err({ message: "Unauthorized" }), "marketCore").kind).toBe("unknown");
+    expect(describeError({ error: { message: "SlippageExceeded" } }, "marketCore")).toMatchObject({
+      code: "SlippageExceeded",
+      evidence: "sdk-err",
+    });
+  });
 
-    const marketPaused = describeError("Contract failed: Paused", "marketCore");
-    expect(marketPaused.errorCode).toBe("contract.marketCore.Paused");
-    expect(marketPaused.message).toBe("Trading is paused right now. Try again later.");
+  it("never guesses a contract error from a name in free text", () => {
+    expect(describeError("Contract failed: Paused", "marketCore").kind).toBe("unknown");
+    expect(describeError("Transaction failed: SlippageExceeded occurred in execution").kind).toBe("unknown");
+    expect(describeError({ reason: "Paused by user" }).kind).toBe("unknown");
   });
 
   it("wrong-network message uses NETWORK_LABEL", () => {
@@ -53,14 +76,7 @@ describe("describeError", () => {
     const unknownCode = describeError("Error(Contract, #9999)", "marketCore");
     expect(unknownCode.kind).toBe("contract");
     expect(unknownCode.message).toMatch(/error 9999/);
-    expect(unknownCode.code).toBeUndefined();
-  });
-
-  it("maps bare contract name through FRIENDLY", () => {
-    const bare = describeError("Transaction failed: SlippageExceeded occurred in execution");
-    expect(bare.kind).toBe("contract");
-    expect(bare.code).toBe("SlippageExceeded");
-    expect(bare.message).toMatch(/price moved/i);
+    expect(unknownCode.code).toBe("ContractError9999");
   });
 
   it("recognises wrong network error", () => {
@@ -80,6 +96,27 @@ describe("describeError", () => {
 
     const trustAndRej = describeError("trustline entry is missing: request was rejected by user");
     expect(trustAndRej.kind).toBe("rejected");
+  });
+
+  it("keeps unrelated text from looking like a rejection or an archived entry", () => {
+    expect(describeError("Payment declined by issuer").kind).toBe("unknown");
+    expect(describeError("Restore your session to continue").kind).toBe("unknown");
+    expect(describeError({ code: -4, message: "User declined access" }).kind).toBe("rejected");
+    // The SDK leaves `name` as "Error", so only the class name identifies this one.
+    class ExpiredStateError extends Error {}
+    expect(describeError(new ExpiredStateError("state expired")).kind).toBe("archived");
+  });
+
+  it("reports a backend ApiError under its own code, never as a contract error", () => {
+    const described = describeError(new ApiError({ code: "UNAUTHORIZED", message: "Unauthorized" }, 401), "marketCore");
+    expect(described).toMatchObject({ kind: "unknown", errorCode: "api.UNAUTHORIZED" });
+    expect(described.contract).toBeUndefined();
+  });
+
+  it("records the evidence behind a contract error", () => {
+    const described = describeError("HostError: Error(Contract, #12)");
+    expect(described).toMatchObject({ code: "SlippageExceeded", evidence: "host-error" });
+    expect(toReportFields(new UserFacingError(described)).evidence).toBe("host-error");
   });
 
   it("recognises balance and trustline failures before contract codes", () => {

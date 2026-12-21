@@ -20,6 +20,7 @@ import {
 } from "@/lib/x402/cart";
 import { formatX402Amount } from "@/lib/x402/format";
 import { STELLAR_NETWORK_ID } from "@/lib/stellar/config";
+import { SafeText } from "@/components/safe-text";
 
 const STATUS_LABEL: Record<CartStatus, string> = {
   queued: "Queued",
@@ -156,7 +157,7 @@ export function UnlockCart({ cart, dailyPassPriceRaw }: { cart: ReturnType<typeo
             {items.map((item) => (
               <li key={item.onChainTraceId} className="p-4 space-y-1">
                 <div className="flex items-start justify-between gap-3">
-                  <p className="text-sm font-semibold text-on-surface">{item.marketQuestion}</p>
+                  <p className="text-sm font-semibold text-on-surface"><SafeText text={item.marketQuestion} /></p>
                   {!running && !receipt && (
                     <button type="button" onClick={() => cart.remove(item.onChainTraceId)} className="text-[12px] text-on-surface-variant hover:underline shrink-0">
                       Remove
@@ -186,7 +187,7 @@ export function UnlockCart({ cart, dailyPassPriceRaw }: { cart: ReturnType<typeo
             {decision ? (
               <div role="alertdialog" aria-label="Price changed" className="space-y-2">
                 <p className="text-sm text-on-surface">
-                  The price of &quot;{decision.item.marketQuestion}&quot; rose from {formatX402Amount(decision.quotedRaw, pricing, true)} to{" "}
+                  The price of &quot;<SafeText text={decision.item.marketQuestion} />&quot; rose from {formatX402Amount(decision.quotedRaw, pricing, true)} to{" "}
                   {formatX402Amount(decision.newRaw, pricing, true)}.
                 </p>
                 <div className="flex flex-wrap gap-2">

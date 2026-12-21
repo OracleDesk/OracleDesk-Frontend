@@ -1,6 +1,7 @@
 import deployments from "@/lib/stellar/generated/deployments.testnet.json";
 import { CONTRACTS, PAYMENTS_RECIPIENT } from "@/lib/stellar/config";
 import { shortAddress } from "@/lib/stellar/units";
+import { PAYMENT_SECRET_KEY_RE, redactX402 } from "@/lib/x402/secrets";
 
 /**
  * Redaction rules shared by the debug panel's "Copy diagnostics" and any
@@ -67,12 +68,13 @@ export const REDACTION_RULES: readonly RedactionRule[] = [
 const SENSITIVE_KEY = /^(authorization|token|jwt|access_?token|secret|password|seed|signedTxXdr|xdr|session_?id|csrf(_?token)?|paymentHeader|cookie)$/i;
 
 function redactString(s: string): string {
-  return REDACTION_RULES.reduce((acc, rule) => acc.replace(rule.pattern, (m) => rule.replace(m)), s);
+  const withoutX402 = redactX402(s);
+  return REDACTION_RULES.reduce((acc, rule) => acc.replace(rule.pattern, (m) => rule.replace(m)), withoutX402);
 }
 
 /** Walks objects, arrays and strings; bigints become strings. */
 export function redact(value: unknown, key?: string): unknown {
-  if (key && SENSITIVE_KEY.test(key) && value != null && value !== "") {
+  if (key && (SENSITIVE_KEY.test(key) || PAYMENT_SECRET_KEY_RE.test(key)) && value != null && value !== "") {
     return /xdr/i.test(key) ? `[xdr:${String(value).length}]` : "[jwt]";
   }
   if (typeof value === "string") return redactString(value);
