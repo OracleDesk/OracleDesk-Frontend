@@ -7,6 +7,7 @@ import { normalizeHash, type TraceCheck } from "@/lib/stellar/trace";
 import {
   REDELIVERABLE_STATES,
   JournalUnavailableError,
+  TraceLockLostError,
   checkSettlement,
   inspectPaymentHeader,
   validateSignedPaymentHeader,
@@ -14,6 +15,7 @@ import {
   type JournalEntry,
   type PaymentJournal,
   type SettlementChain,
+  type TraceLockContext,
   type X402Network,
 } from "./recovery";
 
@@ -286,6 +288,8 @@ export interface UnlockOptions {
   evaluate: PolicyEvaluator;
   /** Allows a new payment when the journal holds a payment that expired unsettled. */
   payAgainIfExpired?: boolean;
+  /** Allows a new payment when the earlier payment's ledger window aged out of RPC retention. */
+  payAgainIfUnprovable?: boolean;
   /** Resend the stored header of a settled-but-undelivered payment. */
   retryDelivery?: boolean;
   /** Checked before signing only: a signed payment is always delivered or journaled. */
@@ -329,7 +333,7 @@ export async function unlockTrace(opts: UnlockOptions, deps: UnlockDeps): Promis
   const { assertDurableStorage } = await import("@/lib/storage/quota");
   await assertDurableStorage("x402");
   const network = deps.transport.network;
-  const lock = deps.lock ?? (<T,>(fn: () => Promise<T>) => withTraceLock(opts.wallet, network, opts.onChainTraceId, fn, { journal }));
+  const lock = deps.lock ?? (<T,>(fn: (ctx?: TraceLockContext) => Promise<T>) => withTraceLock(opts.wallet, network, opts.onChainTraceId, fn, { journal }));
   const sleep = deps.sleep ?? defaultSleep;
   const delays = deps.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
 
@@ -362,6 +366,13 @@ export async function unlockTrace(opts: UnlockOptions, deps: UnlockDeps): Promis
     }
     if (settlement.status === "not-settled" && settlement.final) {
       return { status: "expired", entry: await journal.update(entry.id, { state: "expired", lastError: why }) };
+    }
+    if (settlement.status === "out-of-retention") {
+      if (opts.payAgainIfUnprovable) {
+        return { status: "expired", entry: await journal.update(entry.id, { state: "expired", lastError: why }) };
+      }
+      const error = `${why} (RPC retention starts at ledger ${settlement.oldestLedger})`;
+      return { status: "retryable", entry: await journal.update(entry.id, { state: "failed-retryable", lastError: error }), error };
     }
     const error = settlement.status === "unknown" ? `${why} (${settlement.reason})` : `${why}; the payment can still settle until ledger ${entry.expirationLedger}`;
     return { status: "retryable", entry: await journal.update(entry.id, { state: "failed-retryable", lastError: error }), error };
@@ -399,7 +410,7 @@ export async function unlockTrace(opts: UnlockOptions, deps: UnlockDeps): Promis
     }
   };
 
-  return lock(async () => {
+  return lock(async (lockCtx?: TraceLockContext) => {
     const open = await journal.findOpen(opts.wallet, network, opts.onChainTraceId);
     if (open?.state === "delivered") return finish(open, null, 0n);
     if (open?.state === "settled-undelivered") {
@@ -409,7 +420,7 @@ export async function unlockTrace(opts: UnlockOptions, deps: UnlockDeps): Promis
       const expired = open.expirationLedger !== undefined && (await deps.chain.latestLedger()) > open.expirationLedger;
       if (!expired) return redeliver(open);
       const resolved = await resolveOnChain(open, "The saved payment expired before it was delivered");
-      if (resolved.status !== "expired" || !opts.payAgainIfExpired) return resolved;
+      if (resolved.status !== "expired" || (!opts.payAgainIfExpired && !opts.payAgainIfUnprovable)) return resolved;
     }
 
     const first = await requestRequirements(opts.onChainTraceId, deps.transport);
@@ -420,8 +431,16 @@ export async function unlockTrace(opts: UnlockOptions, deps: UnlockDeps): Promis
     if (!decision.allow) return { status: "denied", reason: decision.reason, message: decision.message };
 
     opts.signal?.throwIfAborted();
+    if (lockCtx?.lost?.aborted) throw new TraceLockLostError();
+    const rawSignedAtLedger = await deps.chain.latestLedger().catch(() => undefined);
     const paymentHeader = await deps.sign(first.paymentRequired, requirement);
-    const verifiedAuth = validateSignedPaymentHeader(paymentHeader, requirement, opts.wallet);
+    const inspected = inspectPaymentHeader(paymentHeader, opts.wallet);
+    const signedAtLedger =
+      rawSignedAtLedger !== undefined &&
+      inspected.expirationLedger !== undefined &&
+      inspected.expirationLedger > rawSignedAtLedger
+        ? rawSignedAtLedger
+        : undefined;
     const now = Date.now();
     const entry: JournalEntry = {
       id: crypto.randomUUID(),
@@ -432,8 +451,8 @@ export async function unlockTrace(opts: UnlockOptions, deps: UnlockDeps): Promis
       requirement,
       amountRaw: requirement.amount,
       paymentHeader,
-      ...inspectPaymentHeader(paymentHeader, opts.wallet),
-      ...verifiedAuth,
+      ...inspected,
+      ...(signedAtLedger !== undefined ? { signedAtLedger } : {}),
       state: "signed",
       attempts: 0,
       createdAt: now,
@@ -441,6 +460,9 @@ export async function unlockTrace(opts: UnlockOptions, deps: UnlockDeps): Promis
     };
     // Write-ahead: the signed payment is durable before it leaves the browser.
     await journal.put(entry);
+    if (lockCtx?.lost?.aborted) {
+      return { status: "retryable", entry, error: "Trace lock lost after signing; another tab owns redelivery." };
+    }
     return redeliver(entry);
   });
 }

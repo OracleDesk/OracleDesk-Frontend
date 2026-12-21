@@ -16,7 +16,7 @@ import {
   type ApiRequestOptions,
 } from "./client";
 import { validateSEP10Challenge, type SEP10ValidationError } from "@/lib/stellar/sep10-validator";
-import { broadcastSessionChange } from "./cross-tab-sync";
+import { publishSync } from "./cross-tab-sync";
 import { TransactionBuilder } from "@stellar/stellar-sdk";
 import { NETWORK_PASSPHRASE } from "@/lib/stellar/config";
 import { NetworkMismatchError } from "@/lib/stellar/network-check";
@@ -192,7 +192,7 @@ export async function verifyChallenge(
   if (!isCurrent() || data.walletAddress !== address) throw new Error("Your account changed; sign in again.");
   storeAuthSession(data);
   setConfirmedSessionWallet(data.walletAddress);
-  broadcastSessionChange(data.token ?? null, data.walletAddress);
+  publishSync("session-changed", data.walletAddress);
   return data;
 }
 
@@ -233,7 +233,7 @@ export function logout(): Promise<void> {
         await apiClient.post("/auth/logout");
       } finally {
         clearAuthSession();
-        broadcastSessionChange(null, null);
+        publishSync("session-cleared", null);
       }
     });
   pendingLogout = run.catch(() => undefined);

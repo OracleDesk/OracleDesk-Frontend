@@ -9,7 +9,7 @@ import {
   WALLETCONNECT_PROJECT_ID,
   X402_URL,
 } from "./lib/stellar/config";
-import { buildCsp } from "./lib/security/csp";
+import { buildCsp, securityHeaderSet } from "./lib/security/csp";
 import { connectOrigins } from "./lib/security/connect-origins.mjs";
 
 /**
@@ -44,7 +44,9 @@ const DETERMINISTIC_BUILD_ID = resolveBuildId();
 
 const isDev = process.env.NODE_ENV !== "production";
 const reportUri = process.env.NEXT_PUBLIC_CSP_REPORT_URL?.trim() || "";
-const enforce = process.env.NEXT_PUBLIC_CSP_ENFORCE === "1" || process.env.NEXT_PUBLIC_CSP_ENFORCE === "true";
+const enforce =
+  process.env.NEXT_PUBLIC_CSP_MODE !== "report-only" &&
+  (process.env.NEXT_PUBLIC_CSP_MODE === "enforce" || !isDev || process.env.NEXT_PUBLIC_CSP_ENFORCE === "1" || process.env.NEXT_PUBLIC_CSP_ENFORCE === "true");
 
 const connectSources = connectOrigins({
   apiUrl: API_URL,

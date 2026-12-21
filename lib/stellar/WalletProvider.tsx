@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { clearAuthSession, getStoredSessionWallet, signInWithWallet, getSession, logout, migrateLegacySession } from "@/lib/api/auth";
 import { SESSION_MODE } from "@/lib/api/client";
-import { broadcastWalletDisconnect, createCrossTabSync } from "@/lib/api/cross-tab-sync";
+import { publishSync, subscribeSync } from "@/lib/api/cross-tab-sync";
 import { safeReturnTo } from "@/lib/navigation";
 import { NETWORK_PASSPHRASE } from "./config";
 import { describeError, UserFacingError } from "./errors";
@@ -290,7 +290,7 @@ export function WalletProvider({ children, kitLoader = loadStellarWalletsKit, rp
           }
           return described;
         },
-        broadcastDisconnect: broadcastWalletDisconnect,
+        broadcastDisconnect: () => publishSync("wallet-disconnected", null),
       }),
   );
 
@@ -344,8 +344,7 @@ export function WalletProvider({ children, kitLoader = loadStellarWalletsKit, rp
 
   // Changes made in another tab (disconnect, account switch, login) reach this tab.
   useEffect(() => {
-    const sync = createCrossTabSync((msg) => interpreter.applyCrossTab(msg));
-    return () => sync.unsubscribe();
+    return subscribeSync((msg) => interpreter.applyCrossTab(msg));
   }, [interpreter]);
 
   const state = useSyncExternalStore(interpreter.subscribe, interpreter.getState, interpreter.getState);

@@ -27,7 +27,7 @@ vi.mock("@/lib/stellar/config", () => ({
   NETWORK_PASSPHRASE: "Test SDF Network ; September 2015",
 }));
 
-vi.mock("./client", () => ({
+vi.mock("../client", () => ({
   getStoredSessionId: vi.fn(() => null),
   getStoredSessionWallet: vi.fn(() => null),
 }));
