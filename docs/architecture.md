@@ -294,7 +294,8 @@ Every state-changing write (`useBuy`, `useSell`, `useRedeem`, `useUsdcTransfer`)
    - Buys and sells share one submit path (`submitTrade` in `lib/hooks/useStellar.ts`), so both are tracked, show the signing deadline and can be superseded with `cancelSigning`. Before submission the wallet network epoch and the RPC network epoch are both re-checked.
 3. **Session Transaction Tracker (`lib/stellar/tx-tracker.tsx`)**:
    - `TransactionTrackerProvider` mounted in `WalletProvider` captures every submitted transaction as soon as the hash is known.
-   - Transactions are serialized to `sessionStorage` (`oracledesk_pending_txs`) with BigInt amounts as strings, resuming polling on page reload.
+   - Transactions are serialized to `localStorage` under per-network, per-holder v2 keys (`oracledesk_pending_txs:v2:<sha256(passphrase)[:16]>:<holder>`) with BigInt amounts as strings, resuming polling on page reload without cross-network or cross-account overwrites. Legacy `oracledesk_pending_txs:<holder>` keys are migrated per network on load and deleted only after all per-network writes succeed.
+   - Registered as an `evidence` store (`tx-tracker`) in `lib/storage/quota.ts`. When `saveRecords` fails (e.g. `QuotaExceededError` or blocked storage), `track()` returns `{ ok: false, reason }`, the record stays in memory marked `unsaved: true`, `<TxToastContainer />` displays a persistent warning with the transaction hash, and the provider retries saving after `ensureHeadroom()`.
    - Polling across multiple browser tabs is coordinated with `BroadcastChannel("oracledesk-tx")` to ensure only one tab polls the RPC server.
    - Upon confirmation, `tradeInvalidationKeys` performs React Query cache invalidations across market, positions, and balance queries even if the initiating component unmounted.
    - The `<TxToastContainer />` component (`components/ui/tx-toast.tsx`) renders accessible toasts announcing state transitions and supports resuming premium daily pass activation follow-ups.
@@ -536,6 +537,7 @@ Every origin-scoped store is classified and registered with `lib/storage/quota.t
 |---|---|---|---|
 | x402 payment journal | `evidence` | IndexedDB | `oracledesk-x402` / store `payments` |
 | Pending daily-pass payments | `evidence` | localStorage | `oracledesk_pending_payments_v1` |
+| Transaction tracker | `evidence` | localStorage | `oracledesk_pending_txs:v2:<passphraseTag>:<holder>` |
 | Copy-trade outbox | `evidence` | localStorage | `oracledesk_copy_outbox:<wallet>` |
 | Persistence record | `preference` | localStorage | `oracledesk_storage_persist_v1` |
 | Inbox notifications | `preference` | IndexedDB | `oracledesk-inbox` |

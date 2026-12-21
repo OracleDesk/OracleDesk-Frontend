@@ -49,6 +49,25 @@ export function registerStore(store: ManagedStore): () => void {
   return () => registry.delete(store.id);
 }
 
+/** Estimates bytes used in `storage` by keys starting with `prefix` (UTF-16 key + value). */
+export function sumKeyBytes(storage: Storage | null | undefined, prefix: string): number {
+  if (!storage) return 0;
+  let total = 0;
+  try {
+    for (let i = 0; i < storage.length; i++) {
+      const key = storage.key(i);
+      if (!key || !key.startsWith(prefix)) continue;
+      const value = storage.getItem(key);
+      if (value !== null) {
+        total += (key.length + value.length) * 2;
+      }
+    }
+  } catch {
+    return total;
+  }
+  return total;
+}
+
 export async function storageStatus(): Promise<StorageStatus> {
   const sm = navigator.storage;
   const persisted = sm?.persisted ? await sm.persisted() : false;
