@@ -34,6 +34,9 @@ function translateError(path: string, params?: Params): string | null {
  * for the active locale, falling back to English.
  */
 export function messageFor(code: ErrorCode | string, params?: Params): string {
+  if (code === "sell.SellProceedsDropped") {
+    return "The sale price moved while you were reviewing. Nothing was signed.";
+  }
   const parts = code.split(".");
   const domain = parts[0];
   let path: string | undefined;

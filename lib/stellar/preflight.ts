@@ -1,27 +1,18 @@
-import type { BandState, BreakerConfig, Market, Position } from "./generated/market-core";
-import { Errors } from "./generated/market-core";
-import { calcBuy, calcSell, MAX_SETS } from "./generated/fpmm";
-import { messageFor } from "@/lib/errors/messages";
+import { calcSell, MathError } from "./generated/fpmm";
+import type { Market, Position } from "./generated/market-core";
 import type { OutcomeTag } from "./clients";
-import { checkBreakers } from "./breaker";
-import type { RedemptionWindow } from "./redemption-window";
 
 export type PreflightCode =
   | "Paused"
   | "MarketNotFound"
   | "MarketNotOpen"
   | "MarketClosed"
+  | "MarketClosing"
   | "NotFinal"
-  | "InvalidAmount"
-  | "InsufficientLiquidity"
-  | "MarketTooLarge"
-  | "InsufficientShares"
   | "NothingToRedeem"
-  | "RedemptionClosed"
-  | "RedemptionClosing"
-  | "InsufficientBalance"
-  | "PriceImpactTooHigh"
-  | "PriceBandExceeded";
+  | "InvalidAmount"
+  | "InsufficientShares"
+  | "InsufficientLiquidity";
 
 export interface PreflightFailure {
   code: PreflightCode;
@@ -35,115 +26,51 @@ export type Preflight =
   | { ok: "unknown"; missing: string[] };
 
 export interface PreflightInput {
-  config?: { paused: boolean };
-  market?: Market;
+  config: { paused: boolean };
+  market: Market | null;
+  position: Position;
+  ledgerNow: number;
   marketIsStale?: boolean;
-  /** Set only when the on-chain read explicitly returned MarketNotFound. */
-  marketNotFound?: boolean;
-  ledgerNow?: bigint;
-  position?: Position;
   positionIsStale?: boolean;
-  usdcBalance?: bigint;
-  breaker?: BreakerConfig | null;
-  band?: BandState | null;
-  window?: RedemptionWindow;
-  allowFinalizableRace?: boolean;
+  marketNotFound?: boolean;
 }
 
-const ERROR_NUMBERS = new Map(
-  Object.entries(Errors).map(([number, value]) => [value.message, Number(number)] as const),
-);
+const failure = (code: PreflightCode, message: string, contractErrorNumber?: number): Preflight => ({
+  ok: false,
+  failures: [{ code, message, contractErrorNumber }],
+});
 
-function failure(code: PreflightCode): PreflightFailure {
-  const message = code === "InsufficientBalance"
-    ? messageFor("kind.insufficient-balance")
-    : code === "RedemptionClosed"
-      ? "Redemption closed. Unredeemed shares were swept."
-      : code === "RedemptionClosing"
-        ? "The redemption window has ended. Anyone can now close this market. Redeem immediately."
-        : messageFor(`contract.marketCore.${code}`);
-  return {
-    code,
-    message,
-    ...(ERROR_NUMBERS.has(code) ? { contractErrorNumber: ERROR_NUMBERS.get(code) } : {}),
-  };
-}
+const messages: Record<PreflightCode, string> = {
+  Paused: "Trading is paused right now. Try again later.",
+  MarketNotFound: "This market doesn't exist on-chain.",
+  MarketNotOpen: "This market is no longer open for trading.",
+  MarketClosed: "This market has closed. Trading has stopped.",
+  MarketClosing: "This market closes too soon for a transaction to be signed and submitted.",
+  NotFinal: "This market hasn't been resolved yet.",
+  NothingToRedeem: "You have nothing to redeem in this market.",
+  InvalidAmount: "Enter an amount greater than zero.",
+  InsufficientShares: "You don't have enough shares for this sale.",
+  InsufficientLiquidity: "There isn't enough liquidity in this market for that amount.",
+};
 
-function result(failures: PreflightFailure[], missing: string[]): Preflight {
-  if (failures.length) return { ok: false, failures };
-  return missing.length ? { ok: "unknown", missing: [...new Set(missing)] } : { ok: true };
-}
-
-function commonTradeFailures(input: PreflightInput, missing: string[]): PreflightFailure[] {
-  const failures: PreflightFailure[] = [];
-  if (input.config?.paused) failures.push(failure("Paused"));
-  else if (!input.config) missing.push("protocol status");
-
-  if (input.marketNotFound) failures.push(failure("MarketNotFound"));
-  else if (input.marketIsStale) missing.push("fresh market");
-  else if (!input.market) missing.push("market");
-  else if (input.market.status.tag !== "Open") failures.push(failure("MarketNotOpen"));
-
-  if (input.market && !input.marketIsStale && input.ledgerNow === undefined) missing.push("ledger time");
-  else if (
-    input.market &&
-    !input.marketIsStale &&
-    input.ledgerNow !== undefined &&
-    input.ledgerNow >= input.market.close_time
-  ) {
-    failures.push(failure("MarketClosed"));
+function commonTradeFailures(input: PreflightInput): Preflight | null {
+  if (input.config.paused) return failure("Paused", messages.Paused, 2);
+  if (input.marketNotFound) return failure("MarketNotFound", messages.MarketNotFound, 7);
+  if (input.marketIsStale || input.market === null) {
+    return { ok: "unknown", missing: input.marketIsStale ? ["fresh market"] : ["market"] };
   }
-  return failures;
+  if (input.market.status.tag !== "Open") return failure("MarketNotOpen", messages.MarketNotOpen, 8);
+  if (BigInt(input.ledgerNow) >= input.market.close_time) {
+    return failure("MarketClosed", messages.MarketClosed, 9);
+  }
+  return null;
 }
 
-export function preflightBuy(input: PreflightInput, outcome: OutcomeTag, collateralIn: bigint): Preflight {
-  const missing: string[] = [];
-  const failures = commonTradeFailures(input, missing);
-  let mathResult: ReturnType<typeof calcBuy> | undefined;
-
-  if (collateralIn <= 0n) {
-    failures.push(failure("InvalidAmount"));
-  } else if (input.market && !input.marketIsStale) {
-    const [rBought, rOther] =
-      outcome === "Yes"
-        ? [input.market.reserve_yes, input.market.reserve_no]
-        : [input.market.reserve_no, input.market.reserve_yes];
-    try {
-      mathResult = calcBuy(rBought, rOther, collateralIn, BigInt(input.market.fee_bps));
-    } catch (error) {
-      if (error instanceof Error && error.message.includes("invalid input")) failures.push(failure("InvalidAmount"));
-      else missing.push("market reserves");
-    }
-
-    if (mathResult) {
-      const newSets = input.market.sets_minted + mathResult.net;
-      const difference = newSets - MAX_SETS;
-      if (difference > 0n) {
-        if (input.marketIsStale && difference === 1n) missing.push("fresh market size");
-        else failures.push(failure("MarketTooLarge"));
-      }
-
-      const verdict = checkBreakers(
-        {
-          reserveYes: input.market.reserve_yes,
-          reserveNo: input.market.reserve_no,
-          feeBps: BigInt(input.market.fee_bps),
-        },
-        input.breaker,
-        input.band,
-        outcome,
-        { kind: "buy", collateralIn },
-      );
-      if (!verdict.ok) failures.push(failure(verdict.code));
-    }
-  } else if (!input.marketIsStale) {
-    missing.push("market reserves");
-  }
-
-  if (input.usdcBalance === undefined) missing.push("USDC balance");
-  else if (input.usdcBalance < collateralIn) failures.push(failure("InsufficientBalance"));
-
-  return result(failures, missing);
+export function preflightBuy(input: PreflightInput, collateralIn: bigint): Preflight {
+  const common = commonTradeFailures(input);
+  if (common) return common;
+  if (collateralIn <= 0n) return failure("InvalidAmount", messages.InvalidAmount, 4);
+  return { ok: true };
 }
 
 export function preflightSell(
@@ -151,62 +78,58 @@ export function preflightSell(
   outcome: OutcomeTag,
   collateralOut: bigint,
   sharesIn: bigint,
+  mathError?: string,
 ): Preflight {
-  const missing: string[] = [];
-  const failures = commonTradeFailures(input, missing);
-  if (input.market && !input.marketIsStale) {
-    const [rSold, rOther] =
-      outcome === "Yes"
-        ? [input.market.reserve_yes, input.market.reserve_no]
-        : [input.market.reserve_no, input.market.reserve_yes];
-    try {
-      calcSell(rSold, rOther, collateralOut, BigInt(input.market.fee_bps));
-      const verdict = checkBreakers(
-        {
-          reserveYes: input.market.reserve_yes,
-          reserveNo: input.market.reserve_no,
-          feeBps: BigInt(input.market.fee_bps),
-        },
-        input.breaker,
-        input.band,
-        outcome,
-        { kind: "sell", collateralOut },
-      );
-      if (!verdict.ok) failures.push(failure(verdict.code));
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "";
-      if (message.includes("insufficient liquidity")) failures.push(failure("InsufficientLiquidity"));
-      else if (message.includes("invalid input")) failures.push(failure("InvalidAmount"));
-      else missing.push("market reserves");
+  const common = commonTradeFailures(input);
+  if (common) return common;
+  if (input.positionIsStale) return { ok: "unknown", missing: ["fresh position"] };
+  if (sharesIn <= 0n) return failure("InvalidAmount", messages.InvalidAmount, 4);
+
+  if (mathError) {
+    if (/insufficient liquidity/i.test(mathError)) {
+      return failure("InsufficientLiquidity", messages.InsufficientLiquidity, 14);
     }
-  } else if (!input.marketIsStale) {
-    missing.push("market reserves");
+    return failure("InvalidAmount", messages.InvalidAmount, 4);
   }
-  if (input.position === undefined) missing.push("position");
-  else if ((outcome === "Yes" ? input.position.yes : input.position.no) < sharesIn) {
-    if (input.positionIsStale) missing.push("fresh position");
-    else failures.push(failure("InsufficientShares"));
+
+  const market = input.market as Market;
+  const [rSold, rOther] =
+    outcome === "Yes" ? [market.reserve_yes, market.reserve_no] : [market.reserve_no, market.reserve_yes];
+  try {
+    calcSell(rSold, rOther, collateralOut, BigInt(market.fee_bps));
+  } catch (err) {
+    if (err instanceof MathError && /insufficient liquidity/i.test(err.message)) {
+      return failure("InsufficientLiquidity", messages.InsufficientLiquidity, 14);
+    }
+    return failure("InvalidAmount", messages.InvalidAmount, 4);
   }
-  return result(failures, missing);
+
+  const held = outcome === "Yes" ? input.position.yes : input.position.no;
+  if (held < sharesIn) return failure("InsufficientShares", messages.InsufficientShares, 13);
+  return { ok: true };
 }
 
-export function preflightRedeem(input: PreflightInput): Preflight {
-  const missing: string[] = [];
-  const failures: PreflightFailure[] = [];
-  if (input.marketNotFound) failures.push(failure("MarketNotFound"));
-  else if (input.marketIsStale) missing.push("fresh market");
-  else if (!input.market) missing.push("market");
-  else if (input.market.status.tag === "Open") failures.push(failure("NotFinal"));
-
-  if (input.window?.phase === "closed") failures.push(failure("RedemptionClosed"));
-  else if (input.window?.phase === "finalizable" && !input.allowFinalizableRace) failures.push(failure("RedemptionClosing"));
-  else if (input.window?.phase === "unknown") missing.push("ledger time");
-
-  if (input.position === undefined) missing.push("position");
-  else if (input.position.yes === 0n && input.position.no === 0n) {
-    if (input.positionIsStale) missing.push("fresh position");
-    else failures.push(failure("NothingToRedeem"));
+export function preflightRedeem(
+  input: Pick<PreflightInput, "market" | "position" | "marketNotFound" | "marketIsStale" | "positionIsStale">,
+): Preflight {
+  if (input.marketNotFound) return failure("MarketNotFound", messages.MarketNotFound, 7);
+  if (input.marketIsStale || input.market === null) return { ok: "unknown", missing: ["market"] };
+  if (input.market.status.tag === "Open") return failure("NotFinal", messages.NotFinal);
+  if (input.position.yes === 0n && input.position.no === 0n) {
+    return input.positionIsStale
+      ? { ok: "unknown", missing: ["fresh position"] }
+      : failure("NothingToRedeem", messages.NothingToRedeem);
   }
+  return { ok: true };
+}
 
-  return result(failures, missing);
+export function preflightClosingWindow(
+  input: PreflightInput,
+  signingWindowSeconds: number,
+): Preflight {
+  if (input.market === null || input.marketIsStale) return { ok: true };
+  if (input.market.close_time - BigInt(input.ledgerNow) < BigInt(signingWindowSeconds)) {
+    return failure("MarketClosing", messages.MarketClosing);
+  }
+  return { ok: true };
 }

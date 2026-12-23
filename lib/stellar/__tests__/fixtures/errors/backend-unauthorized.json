@@ -1,0 +1,7 @@
+{
+  "id": "backend/unauthorized",
+  "source": "backend",
+  "capturedWith": { "sdk": "16.3.1" },
+  "error": { "name": "Error", "message": "Unauthorized" },
+  "expect": { "kind": "unknown" }
+}

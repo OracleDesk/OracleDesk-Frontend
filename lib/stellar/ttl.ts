@@ -7,11 +7,12 @@ import {
   rpc,
   xdr,
 } from "@stellar/stellar-sdk";
-import { AssembledTransaction } from "@stellar/stellar-sdk/contract";
 import { rpcServer } from "./clients";
+import type { Signer } from "./clients";
 import { NETWORK_PASSPHRASE } from "./config";
 import type { PreparedWrite } from "@/lib/hooks/useStellar";
 import { UserFacingError } from "./errors";
+import { FootprintTransaction } from "./footprint-tx";
 
 export interface EntryTtl {
   key: xdr.LedgerKey;
@@ -97,13 +98,14 @@ export interface PrepareExtendTtlOptions {
  * resource limits. Skips keys that already live past `extendTo`.
  */
 export async function prepareExtendTtl(
-  source: string,
+  signer: Signer,
   keys: xdr.LedgerKey[],
   extendToLedgers: number,
   opts?: PrepareExtendTtlOptions,
 ): Promise<PreparedWrite> {
   const server = opts?.server ?? rpcServer();
   const networkPassphrase = opts?.networkPassphrase ?? NETWORK_PASSPHRASE;
+  const source = signer.publicKey;
 
   const [maxEntryTtl, latestLedgerResp, accountResp] = await Promise.all([
     fetchNetworkMaxEntryTtl(server),
@@ -168,38 +170,13 @@ export async function prepareExtendTtl(
     return { batch, simResponse, txBuilder };
   }
 
-  const { batch, simResponse } = await simulateBatch(effectiveKeys);
-  const simAny = simResponse as { minResourceFee?: string | number; transactionData?: { build: () => xdr.SorobanTransactionData } };
-  const minResourceFee = simAny.minResourceFee ? BigInt(simAny.minResourceFee) : 0n;
-  const totalFee = (BigInt(BASE_FEE) + minResourceFee).toString();
-
-  // Rebuild with updated fee and transactionData
-  const account = new Account(source, accountResp.sequenceNumber());
-  const finalTxBuilder = new TransactionBuilder(account, {
-    fee: totalFee,
-    networkPassphrase,
-  })
-    .setSorobanData(simAny.transactionData ? simAny.transactionData.build() : undefined)
-    .addOperation(Operation.extendFootprintTtl({ extendTo: clampedExtendTo }))
-    .setTimeout(opts?.timeoutInSeconds ?? 60);
-
-  const finalTx = finalTxBuilder.build();
-  const assembled = {
-    options: {
-      server,
-      networkPassphrase,
-      method: "extendFootprintTtl",
-    },
-    built: finalTx,
-    simulation: simResponse,
-    signAndSend: async () => {
-      throw new Error("Use useTxRunner for signing and submitting.");
-    },
-    toJSON: () => ({}),
-  } as unknown as AssembledTransaction<null>;
+  const { batch, simResponse, txBuilder } = await simulateBatch(effectiveKeys);
+  const sim = simResponse as rpc.Api.SimulateTransactionSuccessResponse;
+  const assembled = rpc.assembleTransaction(txBuilder.build(), sim).build();
+  const footprintTx = new FootprintTransaction(assembled, sim, signer, "extendFootprintTtl", networkPassphrase);
 
   return {
-    tx: assembled,
+    tx: footprintTx,
     kind: "extend-ttl",
     contract: "none",
     derived: {},
@@ -223,7 +200,7 @@ export interface PrepareRestoreOptions {
  * Splits batches in halves on simulation resource limit errors.
  */
 export async function prepareRestore(
-  source: string,
+  signer: Signer,
   keys: xdr.LedgerKey[],
   opts?: PrepareRestoreOptions,
 ): Promise<PreparedWrite> {
@@ -236,11 +213,13 @@ export async function prepareRestore(
 
   const server = opts?.server ?? rpcServer();
   const networkPassphrase = opts?.networkPassphrase ?? NETWORK_PASSPHRASE;
+  const source = signer.publicKey;
   const accountResp = await server.getAccount(source);
 
   async function simulateRestoreBatch(batch: xdr.LedgerKey[]): Promise<{
     batch: xdr.LedgerKey[];
     simResponse: rpc.Api.SimulateTransactionResponse;
+    txBuilder: TransactionBuilder;
   }> {
     const sorobanData = new SorobanDataBuilder().setReadWrite(batch).build();
     const account = new Account(source, accountResp.sequenceNumber());
@@ -266,45 +245,23 @@ export async function prepareRestore(
       });
     }
 
-    return { batch, simResponse };
+    return { batch, simResponse, txBuilder };
   }
 
-  const { batch, simResponse } = await simulateRestoreBatch(keys);
-  const simAny = simResponse as { minResourceFee?: string | number; transactionData?: { build: () => xdr.SorobanTransactionData } };
-  const minResourceFee = simAny.minResourceFee ? BigInt(simAny.minResourceFee) : 0n;
-  const totalFee = (BigInt(BASE_FEE) + minResourceFee).toString();
-
-  const account = new Account(source, accountResp.sequenceNumber());
-  const finalTxBuilder = new TransactionBuilder(account, {
-    fee: totalFee,
-    networkPassphrase,
-  })
-    .setSorobanData(simAny.transactionData ? simAny.transactionData.build() : undefined)
-    .addOperation(Operation.restoreFootprint({}))
-    .setTimeout(opts?.timeoutInSeconds ?? 60);
-
-  const finalTx = finalTxBuilder.build();
-  const assembled = {
-    options: {
-      server,
-      networkPassphrase,
-      method: "restoreFootprint",
-    },
-    built: finalTx,
-    simulation: simResponse,
-    signAndSend: async () => {
-      throw new Error("Use useTxRunner for signing and submitting.");
-    },
-    toJSON: () => ({}),
-  } as unknown as AssembledTransaction<null>;
+  const { batch, simResponse, txBuilder } = await simulateRestoreBatch(keys);
+  const sim = simResponse as rpc.Api.SimulateTransactionSuccessResponse;
+  const assembled = rpc.assembleTransaction(txBuilder.build(), sim).build();
+  const footprintTx = new FootprintTransaction(assembled, sim, signer, "restoreFootprint", networkPassphrase);
 
   return {
-    tx: assembled,
+    tx: footprintTx,
     kind: "restore",
     contract: "none",
     derived: {},
     intent: {
       action: "restore",
+      source,
+      keys: keys.map((key) => key.toXDR("base64")).sort().join(","),
       entriesCount: String(batch.length),
     },
     builtAt: Date.now(),
@@ -315,12 +272,12 @@ export async function prepareRestore(
  * Creates a restore callback for simulateWithRestore that restores the target archived keys.
  */
 export function createRestoreCallback(
-  source: string,
+  signer: Signer,
   keys: xdr.LedgerKey[],
   opts?: PrepareRestoreOptions & { onSubmit?: (prepared: PreparedWrite) => Promise<void> },
 ): () => Promise<void> {
   return async () => {
-    const prepared = await prepareRestore(source, keys, opts);
+    const prepared = await prepareRestore(signer, keys, opts);
     if (opts?.onSubmit) {
       await opts.onSubmit(prepared);
     }

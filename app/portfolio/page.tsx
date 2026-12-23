@@ -1,6 +1,11 @@
 "use client";
 import { Icon } from "@/components/ui/icon";
 
+import Link from "next/link";
+import { parseOnChainMarketId, parseRouteTxHash, routes } from "@/lib/routes";
+import { PositionActions } from "@/components/portfolio/position-actions";
+import { useTranslations } from "@/lib/i18n/provider";
+import { LiveRegion } from "@/components/ui/live-region";
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { usePortfolio, usePositions } from "@/lib/hooks/usePortfolio";
 import { useAddressPositions, useMyPositions } from "@/lib/hooks/useMyPositions";
@@ -15,13 +20,14 @@ import {
 } from "@/lib/format/money";
 import { pickRaw, sumRaw } from "@/lib/format/raw";
 import { useTreasuryValuation } from "@/lib/portfolio/useValuation";
+import { QueryState } from "@/components/ui/query-state";
 import { formatUsdc, shortAddress } from "@/lib/stellar/units";
 import { validateWatchAddress } from "@/lib/stellar/identity";
 import { useFormErrors, ErrorSummary, Field, FieldError, FormStatus } from "@/components/ui/form-errors";
 import { NETWORK_LABEL } from "@/lib/stellar/config";
 import deployments from "@/lib/stellar/generated/deployments.testnet.json";
 import { useWallet } from "@/lib/contexts/WalletContext";
-import { useRedeemAll, reviewPreparedWrite, submitPrepared, type PreparedWriteReview } from "@/lib/hooks/useStellar";
+import { useLedgerNow, useRedeemAll, reviewPreparedWrite, submitPrepared, type PreparedWriteReview } from "@/lib/hooks/useStellar";
 import { shouldSkipTxReview, TxReview, TxReviewPreferenceControl } from "@/components/tx-review";
 import type { ReviewModel } from "@/lib/stellar/tx-decode";
 import { TreasuryRiskLimits } from "@/components/treasury-risk-limits";
@@ -64,7 +70,8 @@ interface PositionTableRow {
   pnlColor: string;
   status: string;
   resolved: boolean;
-  claimable: boolean;
+  onChainMarketId: string | null;
+  txHash: string | null;
 }
 
 const positionRowId = (row: PositionTableRow) => row.id;
@@ -165,50 +172,40 @@ const POSITION_COLUMNS: ColumnDef<PositionTableRow>[] = [
   },
   {
     id: "actions",
-    header: "Actions",
+    header: "Treasury actions",
     align: "end",
-    cell: (row) =>
-      row.claimable ? (
-        <button
-          type="button"
-          aria-label={`Claim rewards for ${row.market}`}
-          className="bg-secondary text-primary-foreground px-3 py-1 rounded font-label-caps text-[10px] uppercase shadow-sm active:scale-95 transition-transform"
-          onClick={() => alert("Reward claiming coming soon.")}
-        >
-          Claim Rewards
-        </button>
-      ) : (
-        <span className="space-x-2">
-          <button
-            type="button"
-            aria-label={`Manage position in ${row.market}`}
-            className="text-primary hover:underline font-label-caps text-label-caps"
-            onClick={() => alert("Position management coming soon.")}
-          >
-            Manage
-          </button>
-          <button
-            type="button"
-            aria-label={`Close position in ${row.market}`}
-            className="text-tertiary hover:underline font-label-caps text-label-caps"
-            onClick={() => alert("Closing functionality coming soon.")}
-          >
-            Close
-          </button>
-        </span>
-      ),
+    cell: (row) => <TreasuryPositionLinks row={row} />,
   },
 ];
+
+function TreasuryPositionLinks({ row }: { row: PositionTableRow }) {
+  const t = useTranslations();
+  const marketId = parseOnChainMarketId(row.onChainMarketId);
+  const hash = parseRouteTxHash(row.txHash);
+  return (
+    <span className="inline-flex flex-wrap justify-end gap-2">
+      {marketId ? (
+        <Link className="text-primary underline" href={routes.marketsQuickView({ onChainId: marketId })}>
+          {t("portfolio.treasury.market")}
+        </Link>
+      ) : <span className="text-outline">{t("portfolio.treasury.offChain")}</span>}
+      {hash && <Link className="text-primary underline" href={routes.tx(hash)}>{t("portfolio.treasury.transaction")}</Link>}
+    </span>
+  );
+}
 
 export default function PortfolioPage() {
   const [status, setStatus] = useState<"OPEN" | "CLOSED">("OPEN");
   const [exportOpen, setExportOpen] = useState(false);
   const wallet = useWallet();
+  const ledgerNow = useLedgerNow();
+  const [announcement, setAnnouncement] = useState<string | null>(null);
   const redeemBatch = useRedeemAll();
   const [reviewModel, setReviewModel] = useState<{ model: ReviewModel; changedFrom?: ReviewModel } | null>(null);
   const reviewResolver = useRef<((approved: boolean) => void) | null>(null);
   const { data: summary, isLoading: isSummaryLoading } = usePortfolio();
-  const { data: positionsData, isLoading: isPositionsLoading } = usePositions({ status });
+  const positionsQuery = usePositions({ status });
+  const { data: positionsData } = positionsQuery;
   const positions = positionsData?.positions ?? [];
   const rawTreasuryValuation = useTreasuryValuation(positions);
   const treasuryValuation = {
@@ -285,7 +282,8 @@ export default function PortfolioPage() {
       pnlColor: (pos.pnl ?? 0) >= 0 ? "text-secondary" : "text-tertiary",
       status: pos.status,
       resolved: pos.status !== "OPEN",
-      claimable: pos.status === "CLOSED",
+      onChainMarketId: pos.market.onChainMarketId,
+      txHash: pos.trade?.txHash ?? null,
     };
   });
   const { viewed, isWatching, pendingWatch, confirmPendingWatch, dismissPendingWatch, setWatch, clearWatch } = useViewedAddress();
@@ -331,7 +329,8 @@ export default function PortfolioPage() {
     !currentRedeemIds.has(id) && (item.s === "redeemed" || item.s === "failed" || item.s === "skipped"),
   );
   const reviewRedeem = useCallback<PreparedWriteReview>(async (_prepared, model, changedFrom, forceReview = false) => {
-    if (!forceReview && shouldSkipTxReview()) return true;
+    if (reviewResolver.current) return false;
+    if (!forceReview && shouldSkipTxReview() && !_prepared.derived.protection) return true;
     return new Promise<boolean>((resolve) => {
       reviewResolver.current = resolve;
       setReviewModel({ model, changedFrom });
@@ -377,7 +376,7 @@ export default function PortfolioPage() {
     setExtendError(null);
     try {
       const speed = ledgerClock.getLedgerSpeed();
-      const latestSeq = addressPositions.rows[0]?.ttl?.position.latestLedger ?? (await ledgerClock.getSequence() ?? 1000);
+      const latestSeq = addressPositions.rows[0]?.ttl?.position.latestLedger ?? (ledgerClock.getLatest()?.sequence ?? 1000);
       const extendToLedgers = latestSeq + Math.round((horizonDays * 86400) / speed.mean);
 
       const keys: xdr.LedgerKey[] = [];
@@ -855,6 +854,21 @@ export default function PortfolioPage() {
                         </span>
                         <SourceTag source="chain" />
                       </div>
+                      {!isArchived && (
+                        <PositionActions
+                          row={row}
+                          ledgerNow={ledgerNow.data}
+                          review={reviewRedeem}
+                          slippageBps={settings.slippageBps}
+                          disabledReason={
+                            isWatching ? "Viewing another address (read-only)" :
+                              wallet.isWrongNetwork ? "Wrong network" :
+                                !wallet.isConnected ? "Connect a wallet" :
+                                  reviewModel ? "Finish the current transaction review" : undefined
+                          }
+                          onAnnounce={setAnnouncement}
+                        />
+                      )}
                       {isArchived ? (
                         <div className="flex items-center gap-1.5">
                           <span
@@ -1133,17 +1147,25 @@ export default function PortfolioPage() {
           </div>
         </div>
         <div className="px-2 pb-2">
+          <QueryState
+            query={positionsQuery}
+            isEmpty={positions.length === 0}
+            emptyLabel="No active positions found."
+            listRoute
+            route="/portfolio"
+            skeleton={<p className="px-6 py-8 text-center text-sm text-on-surface-variant">Loading positions…</p>}
+          >
           <DataTable<PositionTableRow>
             caption={status === "OPEN" ? "Open positions" : "Resolved positions"}
             captionHidden
             columns={POSITION_COLUMNS}
             rows={positionRows}
             getRowId={positionRowId}
-            loading={isPositionsLoading}
             emptyState="No active positions found."
             rowClassName={(row) => (row.resolved ? "bg-surface-container-highest" : undefined)}
             virtualize={{ estimateSize: 68, restorationKey: "portfolio_positions" }}
           />
+          </QueryState>
         </div>
       </section>
 
@@ -1233,6 +1255,7 @@ export default function PortfolioPage() {
           onCancel={() => closeReview(false)}
         />
       )}
+      <LiveRegion message={announcement} />
       <ExportHistoryDialog open={exportOpen} onClose={() => setExportOpen(false)} />
     </main>
   );

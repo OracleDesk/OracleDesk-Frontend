@@ -41,7 +41,9 @@ Maintainers should protect `develop` with the `Typecheck, lint, test, build` (`f
 npm run check:ci-claims  # CONTRIBUTING.md and docs/architecture.md match .github/workflows/ci.yml
 npm run check:bindings   # generated contract code matches the submodule
 npm run check:env        # .env.example documents every NEXT_PUBLIC_* the code reads
-npm run check:api-errors # API error codes match docs/api.md
+npm run check:api-errors # every backend error code has a message (offline)
+npm run check:backend-routes # every backend call has a mounted route (offline)
+npm run check:api-doc    # docs/api.md call map matches the code
 npm run check:sdk        # root SDK, wallet kit range and bindings agree on one major
 node scripts/spec-diff.mjs --base origin/develop # report contract interface changes
 npm run typecheck
@@ -50,6 +52,7 @@ npm run check:docs
 npm run i18n:check       # message catalogs: ICU syntax, key parity, unused keys, typed params
 npm test
 npm run test:scripts
+npm run test:api-contract # offline: pinned backend schemas and examples vs frontend readers
 npm run build
 npm run check:origins    # no unknown third-party origins in the build
 npm run scan:secrets     # no secrets or unlisted NEXT_PUBLIC_* names in the build
@@ -304,13 +307,24 @@ When the contracts repository changes:
 
 All errors in OracleDesk use a stable, typed taxonomy with localized messages in `lib/i18n/messages/en.json`:
 - **Contract errors**: Defined by generated bindings (`market-core`, `treasury`, `resolver`, `reasoning-registry`). To add a message for a new contract error, add `errors.contract.<contractName>.<ErrorName>` to `lib/i18n/messages/en.json`.
-- **Backend API errors**: Documented in `docs/api.md`. To add a new backend error code:
-  1. Document it in `docs/api.md` with its HTTP status (e.g., `400 INVALID_FOO`).
-  2. Add it to `API_ERROR_CODES` in `lib/errors/codes.ts`.
-  3. Add a plain-language, user-facing message to `errors.api.<CODE>` in `lib/i18n/messages/en.json`.
-  4. Run `npm run check:api-errors` and `npm test` to ensure CI checks pass.
+- **Backend API errors**: The list is generated from the backend, never edited by hand. To pick up new codes:
+  1. Run `node scripts/extract-api-error-codes.mjs --backend ../OracleDesk-Backend`. It rewrites `lib/errors/api-codes.generated.*` and pins the scanned commit in `docs/backend-ref.json`.
+  2. Add a plain-language message to `errors.api.<CODE>` in `lib/i18n/messages/en.json` for each new code, then run `npm run i18n:pseudo` and `npm run i18n:types`.
+  3. Run `npm run check:api-errors` and `npm test`.
+  4. If the pinned commit changed, refresh the contract snapshot with `node scripts/sync-api-contract.mjs --backend ../OracleDesk-Backend`.
 - **Client/Wallet errors**: Defined in `DESCRIBED_ERROR_KINDS` in `lib/errors/codes.ts` with catalog entries under `errors.kind.*`.
 - **Displaying in UI**: Always render errors via `userMessage(err)` from `lib/errors/display.ts` instead of raw `err.message`.
+
+## Backend route snapshot
+
+`docs/backend-routes.json` lists the routes mounted by the pinned backend. After adding or removing a backend call, or to pick up new backend routes:
+
+```bash
+node scripts/gen-api-docs.mjs --snapshot --backend ../OracleDesk-Backend
+node scripts/gen-api-docs.mjs --write
+```
+
+A call with no mounted route fails `check:backend-routes`. An intentionally optional one goes in `scripts/backend-routes.allow.json` with a reason and a tracking reference; remove the entry once the route lands. A method mismatch cannot be allow-listed.
 
 ## Right-to-left (RTL) layout
 

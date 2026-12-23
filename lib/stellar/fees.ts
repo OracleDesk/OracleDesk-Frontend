@@ -1,6 +1,10 @@
 import { rpc, xdr } from "@stellar/stellar-sdk";
 import type { AssembledTransaction } from "@stellar/stellar-sdk/contract";
 import { rpcServer } from "./clients";
+import { DEFAULT_BASE_RESERVE, readBaseReserve, spendableXlm } from "./reserve";
+
+export { DEFAULT_BASE_RESERVE, spendableXlm };
+export type { AccountReserve } from "./reserve";
 
 export interface FeeBreakdown {
   /** Stroops: totalFee - resourceFee */
@@ -93,79 +97,10 @@ export function feeBreakdown(tx: AssembledTransaction<unknown>): FeeBreakdown {
   };
 }
 
-export interface AccountReserve {
-  balance: bigint;
-  minBalance: bigint;
-  sellingLiabilities: bigint;
-  spendable: bigint;
-  subentries: number;
-  sponsoring: number;
-  sponsored: number;
-}
-
-/**
- * Standard Stellar network base reserve: 0.5 XLM (5,000,000 stroops).
- * Used when network RPC does not expose the ledger header XDR.
- */
-export const DEFAULT_BASE_RESERVE = 5_000_000n;
-
-/**
- * Computes spendable native XLM from an account entry per CAP-33 sponsored reserves.
- * All arithmetic is performed in BigInt stroops.
- */
-export function spendableXlm(entry: xdr.AccountEntry, baseReserve: bigint): AccountReserve {
-  const balance = BigInt(entry.balance().toString());
-  const subentries = Number(entry.numSubEntries());
-  let sellingLiabilities = 0n;
-  let sponsoring = 0;
-  let sponsored = 0;
-
-  try {
-    if (entry.ext().switch() >= 1) {
-      const v1 = entry.ext().v1();
-      sellingLiabilities = BigInt(v1.liabilities().selling().toString());
-      if (v1.ext().switch() >= 2) {
-        const v2 = v1.ext().v2();
-        sponsoring = Number(v2.numSponsoring());
-        sponsored = Number(v2.numSponsored());
-      }
-    }
-  } catch {
-    // Non-fatal if extension format differs
-  }
-
-  // Formula (CAP-33): minBalance = (2 + numSubEntries + numSponsoring - numSponsored) * baseReserve
-  const reserveMultiplier = 2n + BigInt(subentries) + BigInt(sponsoring) - BigInt(sponsored);
-  const minBalance = reserveMultiplier * baseReserve;
-  const rawSpendable = balance - minBalance - sellingLiabilities;
-  const spendable = rawSpendable < 0n ? 0n : rawSpendable;
-
-  return {
-    balance,
-    minBalance,
-    sellingLiabilities,
-    spendable,
-    subentries,
-    sponsoring,
-    sponsored,
-  };
-}
-
 /**
  * Reads the latest base reserve from the network if exposed in the ledger header XDR,
  * otherwise falls back to DEFAULT_BASE_RESERVE (0.5 XLM).
  */
 export async function fetchBaseReserve(server: rpc.Server = rpcServer()): Promise<bigint> {
-  try {
-    const latest = (await server.getLatestLedger()) as unknown as { headerXdr?: string };
-    if (latest && typeof latest.headerXdr === "string") {
-      const header = xdr.LedgerHeader.fromXDR(latest.headerXdr, "base64");
-      return BigInt(header.baseReserve().toString());
-    }
-  } catch {
-    // Fall back to protocol default
-  }
-  // Soroban RPC getLatestLedger does not always include the raw ledger header XDR;
-  // fall back to the protocol standard base reserve of 0.5 XLM (5_000_000 stroops).
-  return DEFAULT_BASE_RESERVE;
+  return (await readBaseReserve(server)).baseReserve;
 }

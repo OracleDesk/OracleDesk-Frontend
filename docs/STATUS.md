@@ -2,6 +2,10 @@
 
 Last updated: 2026-10-19. The latest issue verification is below; the original Stellar port record follows it. "Verified" means a command was run and its output observed in the session that wrote this file. The backend's [docs/STATUS.md](https://github.com/OracleDesk/OracleDesk-Backend/blob/main/docs/STATUS.md) covers the server side.
 
+## Stellar binding and trade compatibility
+
+The frontend pins SmartContract develop at `cbb427acafb4dafddaf7c1c20ddd8384b9cb132b`. Binding generation and capability negotiation distinguish deployed entrypoints from the bundled interface. Trade detection keys verified results by Wasm hash and requires explicit consent before falling back when protections cannot be verified.
+
 ## Chart, home page and reasoning-feed issues #51–#54 (2026-10-19)
 
 - #53: typed `getEvents` decoding for market-core, `loadPriceHistory` (retention-clamped
@@ -174,7 +178,7 @@ Everything that needs a browser wallet. Follow [docs/manual-test.md](manual-test
 | Daily-pass payment + backend verification | Needs a wallet and test USDC |
 | Wrong-network label | Needs a wallet on a non-testnet network |
 | Trace shown as **verified** in the UI | Needs a trace whose content is really on IPFS (demo traces use a placeholder CID) |
-| `useSell`, `useRedeem` | Implemented, no UI yet (backlog #01, #02) |
+| `useSell`, `useRedeem` | Implemented with sell preflight before simulation, no UI yet (backlog #01, #02) |
 | x402 per-trace unlock | No client yet (backlog #09); no x402 facilitator is known |
 | CI workflow | Never pushed |
 

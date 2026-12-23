@@ -1,10 +1,6 @@
 import type { xdr } from "@stellar/stellar-sdk";
 import type { ContractKey } from "./contract-check";
 import { fnCompatible, indexSpec, type Compat } from "./capabilities";
-import { Errors as MarketCoreErrors } from "./generated/market-core";
-import { Errors as TreasuryErrors } from "./generated/treasury";
-import { Errors as ResolverErrors } from "./generated/resolver";
-import { Errors as ReasoningRegistryErrors } from "./generated/reasoning-registry";
 
 export interface CapabilityDef {
   contract: ContractKey;
@@ -30,8 +26,14 @@ export const CAPABILITIES = {
     core: true,
   },
   "marketCore.buyV2": { contract: "marketCore", fns: ["buy_v2", "sell_v2"] },
-  "marketCore.sellShares": { contract: "marketCore", fns: ["sell_shares", "quote_sell_shares"] },
-  "marketCore.splitMerge": { contract: "marketCore", fns: ["split", "merge"] },
+  "marketCore.lp": { contract: "marketCore", fns: ["claim_lp_fees", "transfer_lp", "claim_pool_remainders"] },
+  "marketCore.transferPosition": { contract: "marketCore", fns: ["transfer_position"] },
+  "marketCore.redeemMany": { contract: "marketCore", fns: ["redeem_many", "max_batch"] },
+  "marketCore.lifecycle": {
+    contract: "marketCore",
+    fns: ["redeem_deadline", "settle_state", "finalize_market", "get_market_view"],
+  },
+  "marketCore.twap": { contract: "marketCore", fns: ["twap", "observe", "price_cumulative"] },
   "marketCore.breaker": { contract: "marketCore", fns: ["breaker_state", "would_trip"] },
   "registry.core": { contract: "reasoningRegistry", fns: ["get_trace", "trace_count"], core: true },
   "registry.chainedTraces": {
@@ -42,6 +44,10 @@ export const CAPABILITIES = {
   "registry.signatures": {
     contract: "reasoningRegistry",
     fns: ["signature_verdict", "key_affected_from", "key_traces", "key_trace_count"],
+  },
+  "resolver.liveness": {
+    contract: "resolver",
+    fns: ["resolution_deadline", "expire_market", "open_fallback"],
   },
   "resolver.disputes": {
     contract: "resolver",
@@ -60,22 +66,6 @@ export const CAPABILITIES = {
 
 export type Capability = keyof typeof CAPABILITIES;
 
-function mappedErrorsFor(contract: ContractKey): Map<number, string> {
-  const table =
-    contract === "marketCore"
-      ? MarketCoreErrors
-      : contract === "treasury"
-        ? TreasuryErrors
-        : contract === "resolver"
-          ? ResolverErrors
-          : ReasoningRegistryErrors;
-  const map = new Map<number, string>();
-  for (const [codeStr, entry] of Object.entries(table)) {
-    map.set(Number(codeStr), entry.message);
-  }
-  return map;
-}
-
 /**
  * Resolves all capabilities for `contractKey` by comparing `onChainEntries`
  * structurally against `bundledEntries`.
@@ -87,7 +77,6 @@ export function resolveCapabilities(
 ): Partial<Record<Capability, Compat>> {
   const onChainIdx = indexSpec(onChainEntries);
   const bundledIdx = indexSpec(bundledEntries);
-  const mappedErrors = mappedErrorsFor(contractKey);
   const out: Partial<Record<Capability, Compat>> = {};
 
   for (const [cap, def] of Object.entries(CAPABILITIES) as [Capability, CapabilityDef][]) {
@@ -100,7 +89,7 @@ export function resolveCapabilities(
         result = { ok: false, reason: "not in bundled bindings" };
         break;
       }
-      const compat = fnCompatible(requiredFn, onChainIdx, bundledIdx, mappedErrors);
+      const compat = fnCompatible(requiredFn, onChainIdx, bundledIdx);
       if (!compat.ok) {
         result = compat;
         break;

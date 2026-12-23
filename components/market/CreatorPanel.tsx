@@ -1,10 +1,11 @@
 "use client";
 
+import { useRequiredTxReview } from "@/components/tx-review";
 import { useState } from "react";
 import { useWalletAddress, useWalletNetwork } from "@/lib/contexts/WalletContext";
 import { useClaimLpFees, useClaimPoolRemainder, useLpFees, useTransferLp, type OnChainMarketView } from "@/lib/hooks/useStellar";
 import { isWalletCreator, lpView, validateLpRecipient, type LpSeed } from "@/lib/stellar/lp";
-import { marketCoreSupports } from "@/lib/stellar/capabilities";
+import { useContractCapabilities } from "@/lib/stellar/contract-check";
 import { formatUsdc, bpsToPercent } from "@/lib/stellar/units";
 import { explorerAccount, explorerTx } from "@/lib/stellar/config";
 import { UserFacingError } from "@/lib/stellar/errors";
@@ -15,22 +16,33 @@ export function CreatorPanel({ view, seed }: { view: OnChainMarketView; seed?: L
   const claim = useClaimPoolRemainder();
   const claimFees = useClaimLpFees();
   const transfer = useTransferLp();
+  const { review, dialog } = useRequiredTxReview();
+  const fees = useLpFees(address ? view.id : null);
   const [newLp, setNewLp] = useState("");
   const [transferProblem, setTransferProblem] = useState<string | null>(null);
-  if (!isWalletCreator(view.market, address) || isWrongNetwork || rpcNetwork?.status === "mismatch") return null;
-  const fees = useLpFees(view.id);
+  const isCreator = isWalletCreator(view.market, address);
+  const fees = useLpFees(isCreator ? view.id : null);
+  const capabilities = useContractCapabilities();
+  if (!isCreator || isWrongNetwork || rpcNetwork?.status === "mismatch") return null;
   const lp = lpView(view.market, seed, fees.data ?? undefined);
-  const lpActions = marketCoreSupports("claim_lp_fees") && marketCoreSupports("transfer_lp");
+  const lpActions = capabilities.state === "ready" && capabilities.has("marketCore.lp");
   const claimed = lp.claimed || claim.isSuccess;
   const code = claim.error instanceof UserFacingError ? claim.error.described.code : undefined;
   const error = code === "AlreadyClaimed" ? "This pool has already been claimed." : code === "NotFinal" ? "Available after the market resolves or is voided." : claim.error?.message;
-  const onClaim = async () => { try { await claim.mutateAsync({ marketId: view.id }); } catch { /* shown below */ } };
-  const onClaimFees = async () => { try { await claimFees.mutateAsync({ marketId: view.id }); } catch { /* shown below */ } };
+  const onClaim = async () => { try { await claim.mutateAsync({ marketId: view.id, review }); } catch { /* shown below */ } };
+  const onClaimFees = async () => { try { await claimFees.mutateAsync({ marketId: view.id, review }); } catch { /* shown below */ } };
   const onTransfer = async () => {
     const problem = validateLpRecipient(newLp, address);
     setTransferProblem(problem);
     if (problem) return;
-    try { await transfer.mutateAsync({ marketId: view.id, newCreator: newLp }); } catch { /* shown below */ }
+    try {
+      await transfer.mutateAsync({
+        marketId: view.id, newCreator: newLp, review,
+        confirmLookalike: (findings) => window.confirm(
+          `This recipient resembles ${findings[0].of.label} but has a different address. Transfer to ${newLp.trim()}?`,
+        ),
+      });
+    } catch { /* shown below */ }
   };
   return (
     <section aria-label="Your market liquidity" className="rounded-lg border border-outline-variant bg-surface-container-low p-4 text-sm space-y-3">
@@ -89,6 +101,7 @@ export function CreatorPanel({ view, seed }: { view: OnChainMarketView; seed?: L
         </form>
       </div>}
       <p className="text-xs text-on-surface-variant">Seed shares are part of your ordinary position. Redeem those separately; this action only claims the pool remainder.</p>
+      {dialog}
     </section>
   );
 }

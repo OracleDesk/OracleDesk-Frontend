@@ -1,5 +1,6 @@
 import { scValToNative } from "@stellar/stellar-sdk";
 import { ApiError, isAuthError } from "@/lib/api/client";
+import { CONFIRM_RETRY_SECONDS, type ConfirmOutcome, type CopyTradeRecord, type CopyTradeStatus } from "@/lib/api/trade";
 import { CONTRACTS } from "@/lib/stellar/config";
 import { decodeInvoke, type TxCheck } from "@/lib/stellar/tx-lifecycle";
 
@@ -52,6 +53,12 @@ export interface OutboxEntry {
   pausedSessionId?: string | null;
   needsSession?: boolean;
   dismissed?: boolean;
+  /** Translated status copy; takes the place of `lastError` when set. */
+  messageKey?: CopyTradeMessageKey;
+  /** Backend `failureCode` of a failed, cancelled or expired row. */
+  failureCode?: string;
+  /** Consecutive "still confirming" answers. */
+  confirmingCount?: number;
   /** Signed buy summary recorded at sign time (verifier v2). */
   entrypoint?: "buy" | "buy_v2";
   minSharesOutRaw?: string;
@@ -59,6 +66,33 @@ export interface OutboxEntry {
   deadline?: string;
   verifier?: number;
 }
+export type CopyTradeMessageKey =
+  | "copyTrade.txFailed" | "copyTrade.mismatch" | "copyTrade.recorded"
+  | "copyTrade.txUsed" | "copyTrade.stateChanged" | "copyTrade.invalidState";
+
+interface Rule { state: OutboxEntry["state"]; messageKey: CopyTradeMessageKey; verify?: "server-row" }
+const MISMATCH: Rule = { state: "mismatch", messageKey: "copyTrade.mismatch" };
+
+/** What each terminal or ambiguous confirm error does to an outbox entry. */
+export const COPY_CONFIRM_RULES: Readonly<Record<string, Rule>> = {
+  COPY_TRADE_TX_FAILED: { state: "abandoned", messageKey: "copyTrade.txFailed" },
+  COPY_TRADE_WRONG_TRADER: MISMATCH,
+  COPY_TRADE_WRONG_MARKET: MISMATCH,
+  COPY_TRADE_WRONG_SIDE: MISMATCH,
+  COPY_TRADE_AMOUNT_EXCEEDED: MISMATCH,
+  COPY_TRADE_NOT_A_BUY: MISMATCH,
+  COPY_TRADE_NO_TRADE_EVENT: MISMATCH,
+  COPY_TRADE_AMBIGUOUS_EVENTS: MISMATCH,
+  COPY_TRADE_INVALID_EVENT: MISMATCH,
+  COPY_TRADE_TX_HASH_MISMATCH: MISMATCH,
+  COPY_TRADE_ALREADY_CONFIRMED: { state: "confirmed", messageKey: "copyTrade.recorded", verify: "server-row" },
+  COPY_TRADE_TX_ALREADY_USED: { state: "mismatch", messageKey: "copyTrade.txUsed", verify: "server-row" },
+  COPY_TRADE_STATE_CHANGED: { state: "confirming", messageKey: "copyTrade.stateChanged", verify: "server-row" },
+  COPY_TRADE_INVALID_STATE: { state: "abandoned", messageKey: "copyTrade.invalidState", verify: "server-row" },
+};
+/** Beyond this many "still confirming" answers the normal backoff applies. */
+export const MAX_CONFIRMING_REPLIES = 60;
+
 export const RETENTION_MS = 26 * 60 * 60 * 1000;
 export const MAX_OUTBOX_ENTRIES = 50;
 export const retryDelay = (attempts: number) => Math.min(2 ** Math.min(attempts, 16) * 5_000, 600_000);
@@ -286,7 +320,10 @@ export interface ReconcileDeps {
   now: () => number;
   sessionId: string | null;
   check: (hash: string) => Promise<TxCheck>;
-  confirm: (id: string, hash: string) => Promise<unknown>;
+  confirm: (id: string, hash: string) => Promise<ConfirmOutcome>;
+  /** The backend's own row, used to verify ambiguous answers. */
+  fetchRow: (id: string) => Promise<CopyTradeRecord | null>;
+  report: (error: unknown) => void;
   assertCurrent: () => void;
 }
 
@@ -297,7 +334,7 @@ export async function reconcileEntry(entry: OutboxEntry, trader: string, deps: R
   if (now - entry.createdAt >= RETENTION_MS) return { ...entry, state: "abandoned", lastError: "This trade can't be verified any more: the RPC retention window has passed." };
   if (entry.state === "initiated" || !entry.txHash || entry.nextAttemptAt > now) return entry;
   if (entry.needsSession && (!deps.sessionId || entry.pausedSessionId === deps.sessionId)) return entry;
-  const next: OutboxEntry = { ...entry, needsSession: false, state: "confirming", attempts: entry.attempts + 1, nextAttemptAt: now + retryDelay(entry.attempts) };
+  const next: OutboxEntry = { ...entry, needsSession: false, messageKey: undefined, state: "confirming", attempts: entry.attempts + 1, nextAttemptAt: now + retryDelay(entry.attempts) };
   try {
     deps.assertCurrent();
     const checked = await deps.check(entry.txHash);
@@ -307,13 +344,168 @@ export async function reconcileEntry(entry: OutboxEntry, trader: string, deps: R
     if (verdict === "failed") return { ...next, state: "abandoned", lastError: `Transaction failed on-chain: ${checked.kind === "failed" ? checked.resultCode : "failed"}.` };
     if (verdict === "mismatch") return { ...next, state: "mismatch", lastError: "The transaction does not match this copy buy. It was not recorded." };
     if (!deps.sessionId) return { ...next, state: "signed", needsSession: true, pausedSessionId: null, lastError: "Sign in to finish recording this copy trade." };
-    await deps.confirm(entry.copyTradeId, entry.txHash);
+    const outcome = await deps.confirm(entry.copyTradeId, entry.txHash);
     deps.assertCurrent();
-    return { ...next, state: "confirmed", lastError: undefined };
+    if (outcome.kind === "executed") return { ...next, state: "confirmed", lastError: undefined };
+    return await stillConfirming(entry, next, outcome.retryAfterSeconds, deps);
   } catch (error) {
     if (isAuthError(error)) return { ...next, state: "signed", needsSession: true, pausedSessionId: deps.sessionId, lastError: "Sign in to finish recording this copy trade." };
     if (error instanceof ApiError && error.code === "COPY_TRADE_NOT_FOUND") return { ...next, state: "abandoned", lastError: "The copy-trade record no longer exists for this wallet." };
     if ((error as { code?: string })?.code === "SCOPE_CHANGED") return entry;
+    const rule = error instanceof ApiError ? COPY_CONFIRM_RULES[error.code] : undefined;
+    if (rule) {
+      try {
+        return await applyRule(rule, (error as ApiError).code, entry, next, trader, deps);
+      } catch (verification) {
+        // The follow-up check failed; the ordinary backoff retries the confirm.
+        deps.report(verification);
+      }
+    }
     return { ...next, state: "signed", lastError: error instanceof Error ? error.message : "Recording failed; retrying automatically." };
   }
+}
+
+const TERMINAL_STATUSES: ReadonlySet<CopyTradeStatus> = new Set(["EXECUTED", "FAILED", "CANCELLED", "EXPIRED"]);
+
+/** The patch a finished server row implies for a local entry. */
+function terminalPatch(entry: OutboxEntry, row: CopyTradeRecord): Partial<OutboxEntry> {
+  if (row.status !== "EXECUTED") {
+    const messageKey = row.status === "FAILED" ? "copyTrade.txFailed" : "copyTrade.invalidState";
+    return { state: "abandoned", messageKey, failureCode: row.failureCode ?? row.status, lastError: undefined };
+  }
+  return !entry.txHash || row.txHash?.toLowerCase() === entry.txHash
+    ? { state: "confirmed", messageKey: undefined, lastError: undefined }
+    : { state: "mismatch", messageKey: "copyTrade.txUsed", lastError: undefined };
+}
+
+/** An expected wait: it does not consume the backoff ladder. */
+async function stillConfirming(entry: OutboxEntry, next: OutboxEntry, retryAfterSeconds: number, deps: ReconcileDeps): Promise<OutboxEntry> {
+  const confirmingCount = (entry.confirmingCount ?? 0) + 1;
+  // A repeated answer may be a cached replay, so ask for the row itself.
+  if (confirmingCount > 1) {
+    const row = await deps.fetchRow(entry.copyTradeId);
+    deps.assertCurrent();
+    if (row && TERMINAL_STATUSES.has(row.status)) return { ...next, ...terminalPatch(entry, row) };
+  }
+  const waiting: OutboxEntry = { ...next, confirmingCount, lastError: undefined };
+  return confirmingCount > MAX_CONFIRMING_REPLIES
+    ? waiting
+    : { ...waiting, attempts: entry.attempts, nextAttemptAt: deps.now() + retryAfterSeconds * 1000 };
+}
+
+async function applyRule(rule: Rule, code: string, entry: OutboxEntry, next: OutboxEntry, trader: string, deps: ReconcileDeps): Promise<OutboxEntry> {
+  const settled: OutboxEntry = { ...next, state: rule.state, messageKey: rule.messageKey, lastError: undefined };
+  if (code === "COPY_TRADE_TX_FAILED") {
+    // The chain outranks a backend that may be reading a lagging RPC node.
+    const verdict = verifyCopyBuy(await deps.check(entry.txHash!), { trader, ...entry });
+    deps.assertCurrent();
+    if (verdict === "failed" || verdict === "pending") return { ...settled, failureCode: code };
+    deps.report(new Error(`Backend reports ${code} for a copy trade that succeeded on-chain`));
+    return { ...next, messageKey: "copyTrade.stateChanged", lastError: undefined };
+  }
+  if (!rule.verify) return { ...settled, failureCode: code };
+
+  const row = await deps.fetchRow(entry.copyTradeId);
+  deps.assertCurrent();
+  if (row && TERMINAL_STATUSES.has(row.status)) return { ...next, ...terminalPatch(entry, row) };
+  if (rule.state === "mismatch") return settled;
+  return { ...next, messageKey: "copyTrade.stateChanged", lastError: undefined, nextAttemptAt: deps.now() + CONFIRM_RETRY_SECONDS * 1000 };
+}
+
+const SYNC_PAGE_SIZE = 50;
+const SYNC_MAX_PAGES = 3;
+
+export interface ServerSyncDeps {
+  list: (params: { status: CopyTradeStatus; page: number; limit: number }) => Promise<{ items: CopyTradeRecord[]; total: number }>;
+  /** False for a market this deployment does not list, such as one from another network. */
+  isKnownMarket: (marketId: string, onChainMarketId: string) => Promise<boolean>;
+  now: () => number;
+}
+
+async function fetchServerRows(deps: ServerSyncDeps): Promise<CopyTradeRecord[]> {
+  const cutoff = deps.now() - RETENTION_MS;
+  const rows: CopyTradeRecord[] = [];
+  for (const status of ["PENDING", "CONFIRMING", "EXECUTED"] as const) {
+    for (let page = 1; page <= SYNC_MAX_PAGES; page++) {
+      const { items, total } = await deps.list({ status, page, limit: SYNC_PAGE_SIZE });
+      const recent = status === "EXECUTED" ? items.filter((row) => Date.parse(row.createdAt) >= cutoff) : items;
+      rows.push(...recent);
+      // Rows arrive newest first, so one old row ends the EXECUTED scan.
+      if (recent.length < items.length || page * SYNC_PAGE_SIZE >= total) break;
+    }
+  }
+  return rows;
+}
+
+/** An outbox entry for an in-flight row this browser has no record of. */
+function entryFromRow(row: CopyTradeRecord): OutboxEntry | null {
+  const onChainMarketId = row.market?.onChainMarketId;
+  if (!onChainMarketId || !row.amountRaw) return null;
+  const txHash = row.txHash?.toLowerCase() ?? null;
+  return {
+    copyTradeId: row.id, traceId: row.traceId, marketId: row.marketId, onChainMarketId,
+    outcome: row.direction === "YES" ? "Yes" : "No", collateralInRaw: row.amountRaw,
+    // Without a hash there is nothing to verify, and nothing is ever signed from here.
+    state: txHash ? "signed" : "initiated", txHash, attempts: 0, nextAttemptAt: 0,
+    createdAt: Date.parse(row.createdAt), verifier: 2,
+  };
+}
+
+/** Brings a local entry up to date with its row, or returns it unchanged. */
+function mergeRow(entry: OutboxEntry, row: CopyTradeRecord): OutboxEntry {
+  if (entry.state === "confirmed") return entry;
+  if (TERMINAL_STATUSES.has(row.status)) {
+    const patch = terminalPatch(entry, row);
+    return isTerminal(entry) && patch.state !== "confirmed" ? entry : { ...entry, ...patch };
+  }
+  return !isTerminal(entry) && !entry.txHash && row.txHash
+    ? { ...entry, state: "signed", txHash: row.txHash.toLowerCase(), nextAttemptAt: 0 }
+    : entry;
+}
+
+/** Repairs a lost or stale outbox from the backend's history. O(local + rows). */
+export async function reconcileFromServer(address: string, deps: ServerSyncDeps): Promise<{ added: number; updated: number; skipped: number }> {
+  const rows = await fetchServerRows(deps);
+  const local = new Set((readOutboxFromStorage(address) ?? [...readOutbox(address)]).map((e) => e.copyTradeId));
+
+  // Market lookups happen before the write so the read-modify-write stays synchronous.
+  const additions: OutboxEntry[] = [];
+  const known = new Map<string, Promise<boolean>>();
+  let skipped = 0;
+  for (const row of rows) {
+    if (local.has(row.id) || TERMINAL_STATUSES.has(row.status)) continue;
+    const entry = entryFromRow(row);
+    let listed = false;
+    if (entry) {
+      const market = `${entry.marketId}:${entry.onChainMarketId}`;
+      if (!known.has(market)) known.set(market, deps.isKnownMarket(entry.marketId, entry.onChainMarketId));
+      listed = await known.get(market)!;
+    }
+    if (entry && listed) additions.push(entry);
+    else skipped++;
+  }
+
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  let added = 0;
+  let updated = 0;
+  mutateOutbox(address, (entries) => {
+    const merged = entries.map((entry) => {
+      const row = byId.get(entry.copyTradeId);
+      const next = row ? mergeRow(entry, row) : entry;
+      if (next !== entry) updated++;
+      return next;
+    });
+    const present = new Set(merged.map((e) => e.copyTradeId));
+    let open = merged.filter((e) => !isTerminal(e) && !e.dismissed).length;
+    for (const entry of additions) {
+      // Never push a non-terminal local entry out of a full outbox.
+      if (present.has(entry.copyTradeId) || open >= MAX_OUTBOX_ENTRIES) continue;
+      present.add(entry.copyTradeId);
+      merged.push(entry);
+      open++;
+      added++;
+    }
+    return merged;
+  });
+  return { added, updated, skipped };
 }

@@ -10,6 +10,10 @@ Base URL: `/api/v1` (probes: `/livez`, `/readyz`; `/health` is deprecated and em
 
 ## Conventions
 
+The full list of error codes and their HTTP statuses is generated from the
+backend into `lib/errors/api-codes.generated.json`; the codes quoted below are
+examples in context.
+
 ### Envelope
 
 Every response, success or error:
@@ -587,57 +591,207 @@ Every call in the frontend (`lib/api/*.ts` and `app/`/`components/`), extracted 
 
 | Frontend function | File | Endpoint |
 |---|---|---|
-| `useAdminPermissions` | `lib/admin/useAdminPermissions.ts:41` | `GET /admin/roles` |
-| `useAdminPermissions` | `lib/admin/useAdminPermissions.ts:53` | `GET /admin/admins` |
-| `checkSpecCompat` | `lib/api/admin.ts:53` | `GET /admin/spec-compat` |
-| `listReconcileRuns` | `lib/api/admin.ts:183` | `GET /admin/reconcile/runs` |
-| `getReconcileRun` | `lib/api/admin.ts:199` | `GET /admin/reconcile/runs/:param` |
-| `triggerReconcile` | `lib/api/admin.ts:215` | `POST /admin/reconcile` |
+| `res` | `app/admin/roles/page.tsx:62` | `GET /admin/roles` |
+| `res` | `app/admin/roles/page.tsx:72` | `GET /admin/admins` |
+| `grantMutation` | `app/admin/roles/page.tsx:84` | `POST /admin/admins/grant` |
+| `revokeMutation` | `app/admin/roles/page.tsx:94` | `POST /admin/admins/revoke` |
+| `res` | `app/admin/roles/page.tsx:118` | `GET /admin/admins` |
+| `res` | `app/admin/roles/page.tsx:149` | `GET /admin/admins` |
+| `res` | `app/admin/roles/page.tsx:175` | `GET /admin/admins` |
+| `res` | `lib/admin/useAdminPermissions.ts:82` | `GET /admin/roles` |
+| `res` | `lib/admin/useAdminPermissions.ts:94` | `GET /admin/admins` |
+| `getSpecCompat` | `lib/api/admin.ts:55` | `GET /admin/chain/spec-compat` |
+| `listReconcileRuns` | `lib/api/admin.ts:185` | `GET /admin/reconciliation/runs` |
+| `getTraceAudit` | `lib/api/admin.ts:287` | `GET /admin/trace-audit` |
+| `runTraceAudit` | `lib/api/admin.ts:306` | `POST /admin/trace-audit/run` |
+| `getAdmins` | `lib/api/admin.ts:319` | `GET /admin/admins` |
+| `getReconcileRun` | `lib/api/admin.ts:335` | `GET /admin/reconciliation/runs/:param` |
+| `triggerReconcileRun` | `lib/api/admin.ts:351` | `POST /admin/reconciliation/run` |
 | `getAgentControls` | `lib/api/agent-controls.ts:12` | `GET /admin/agents/controls` |
 | `pauseAgent` | `lib/api/agent-controls.ts:17` | `POST /admin/agents/:param/pause` |
 | `resumeAgent` | `lib/api/agent-controls.ts:26` | `POST /admin/agents/:param/resume` |
-| `requestChallenge` | `lib/api/auth.ts:100` | `POST /auth/challenge` |
-| `solvePowIfRequired` | `lib/api/auth.ts:125` | `GET /auth/challenge/pow` |
-| `verifyChallenge` | `lib/api/auth.ts:178` | `POST /auth/verify` |
-| `getServerSession` | `lib/api/auth.ts:206` | `GET /auth/session` |
-| `logoutBackend` | `lib/api/auth.ts:228` | `POST /auth/logout` |
-| `refreshSession` | `lib/api/auth.ts:361` | `POST /auth/refresh` |
+| `requestChallenge` | `lib/api/auth.ts:102` | `POST /auth/challenge` |
+| `powRes` | `lib/api/auth.ts:127` | `GET /auth/challenge/pow` |
+| `verifyChallenge` | `lib/api/auth.ts:180` | `POST /auth/verify` |
+| `getSession` | `lib/api/auth.ts:208` | `GET /auth/session` |
+| `run` | `lib/api/auth.ts:230` | `POST /auth/logout` |
+| `response` | `lib/api/auth.ts:256` | `POST /auth/upgrade` |
+| `refreshSession` | `lib/api/auth.ts:378` | `POST /auth/refresh` |
 | `listDisputes` | `lib/api/disputes.ts:9` | `GET /admin/disputes` |
 | `ackDispute` | `lib/api/disputes.ts:13` | `POST /admin/disputes/:param/ack` |
-| `resolveOrVoidDispute` | `lib/api/disputes.ts:20` | `POST /admin/disputes/:param/:param` |
-| `listMarkets` | `lib/api/markets.ts:85` | `GET /markets` |
-| `getMarket` | `lib/api/markets.ts:90` | `GET /markets/:param` |
-| `getMarketByOnChainId` | `lib/api/markets.ts:95` | `GET /markets/on-chain/:param` |
-| `getResolution` | `lib/api/markets.ts:112` | `GET /oracle/markets/:param/resolution` |
-| `triggerMarketGeneration` | `lib/api/markets.ts:139` | `POST /markets/generate` |
-| `getMarketGenerationStatus` | `lib/api/markets.ts:172` | `GET /markets/generation-status/:param` |
+| `getLeaderboard` | `lib/api/leaderboard.ts:50` | `GET /leaderboard` |
+| `getWalletStats` | `lib/api/leaderboard.ts:128` | `GET /wallets/:param/stats` |
+| `listMarkets` | `lib/api/markets.ts:88` | `GET /markets` |
+| `getMarket` | `lib/api/markets.ts:97` | `GET /markets/:param` |
+| `getMarketByOnChainId` | `lib/api/markets.ts:102` | `GET /markets/on-chain/:param` |
+| `getResolution` | `lib/api/markets.ts:119` | `GET /oracle/markets/:param/resolution` |
+| `triggerMarketGeneration` | `lib/api/markets.ts:146` | `POST /markets/generate` |
+| `getMarketGenerationStatus` | `lib/api/markets.ts:179` | `GET /markets/generation-status/:param` |
+| `getMarketProvenanceByOnChainId` | `lib/api/markets.ts:215` | `GET /markets/on-chain/:param/provenance` |
 | `getVapidKey` | `lib/api/notifications.ts:57` | `GET /notifications/vapid-key` |
 | `putSubscription` | `lib/api/notifications.ts:65` | `PUT /notifications/subscriptions` |
 | `deleteSubscription` | `lib/api/notifications.ts:71` | `DELETE /notifications/subscriptions/:param` |
 | `listSubscriptions` | `lib/api/notifications.ts:75` | `GET /notifications/subscriptions` |
-| `getPortfolio` | `lib/api/portfolio.ts:61` | `GET /portfolio` |
-| `getPositions` | `lib/api/portfolio.ts:66` | `GET /portfolio/positions` |
-| `getPlatformStats` | `lib/api/portfolio.ts:71` | `GET /portfolio/stats` |
+| `listOutbox` | `lib/api/outbox-admin.ts:127` | `GET /admin/chain/transactions` |
+| `getOutboxRow` | `lib/api/outbox-admin.ts:144` | `GET /admin/chain/transactions/:param` |
+| `recoverOutboxRow` | `lib/api/outbox-admin.ts:154` | `POST /admin/chain/transactions/:param/recover` |
+| `rerunOutboxHandler` | `lib/api/outbox-admin.ts:165` | `POST /admin/chain/transactions/:param/rerun-handler` |
+| `abandonOutboxRow` | `lib/api/outbox-admin.ts:176` | `POST /admin/chain/transactions/:param/abandon` |
+| `getPortfolio` | `lib/api/portfolio.ts:77` | `GET /portfolio` |
+| `getPositions` | `lib/api/portfolio.ts:82` | `GET /portfolio/positions` |
+| `getPlatformStats` | `lib/api/portfolio.ts:87` | `GET /portfolio/stats` |
 | `listTraces` | `lib/api/traces.ts:183` | `GET /traces` |
 | `getTrace` | `lib/api/traces.ts:188` | `GET /traces/:param` |
 | `verifyTrace` | `lib/api/traces.ts:193` | `POST /traces/verify` |
-| `unlockTrace` | `lib/api/traces.ts:209` | `POST /traces/:param/unlock` |
+| `unlockDailyPass` | `lib/api/traces.ts:209` | `POST /traces/:param/unlock` |
 | `getSpendingAllowance` | `lib/api/traces.ts:227` | `GET /traces/access/allowance` |
 | `setSpendingAllowance` | `lib/api/traces.ts:236` | `PUT /traces/access/allowance` |
-| `getPaymentEvents` | `lib/api/traces.ts:244` | `GET /traces/payments` |
-| `initiateCopyTrade` | `lib/api/trade.ts:35` | `POST /trade/copy` |
-| `confirmCopyTrade` | `lib/api/trade.ts:49` | `PATCH /trade/copy/:param/confirm` |
-| `proposeTreasuryOperation` | `lib/api/treasury-admin.ts:75` | `POST /admin/treasury/operations` |
-| `listTreasuryOperations` | `lib/api/treasury-admin.ts:83` | `GET /admin/treasury/operations` |
-| `getTreasuryOperation` | `lib/api/treasury-admin.ts:90` | `GET /admin/treasury/operations/:param` |
-| `approveTreasuryOperation` | `lib/api/treasury-admin.ts:100` | `POST /admin/treasury/operations/:param/approve` |
-| `executeTreasuryOperation` | `lib/api/treasury-admin.ts:110` | `POST /admin/treasury/operations/:param/execute` |
-| `cancelTreasuryOperation` | `lib/api/treasury-admin.ts:119` | `POST /admin/treasury/operations/:param/cancel` |
-| `AdminRolesPage` | `app/admin/roles/page.tsx:56` | `GET /admin/roles` |
-| `AdminRolesPage` | `app/admin/roles/page.tsx:66` | `GET /admin/admins` |
-| `grantMutation` | `app/admin/roles/page.tsx:78` | `POST /admin/admins/grant` |
-| `revokeMutation` | `app/admin/roles/page.tsx:87` | `POST /admin/admins/revoke` |
+| `getPaymentEventsWithValidation` | `lib/api/traces.ts:244` | `GET /traces/payments` |
+| `getCopyTradeQuote` | `lib/api/trade.ts:38` | `GET /trade/copy/quote` |
+| `initiateCopyTrade` | `lib/api/trade.ts:46` | `POST /trade/copy` |
+| `confirmCopyTrade` | `lib/api/trade.ts:60` | `PATCH /trade/copy/:param/confirm` |
+| `getCopyTrade` | `lib/api/trade.ts:73` | `GET /trade/copy/:param` |
+| `listCopyTrades` | `lib/api/trade.ts:83` | `GET /trade/copy` |
+| `response` | `lib/api/treasury-admin.ts:75` | `POST /admin/treasury/operations/prepare` |
+| `response` | `lib/api/treasury-admin.ts:83` | `GET /admin/treasury/operations` |
+| `response` | `lib/api/treasury-admin.ts:90` | `GET /admin/treasury/operations/:param` |
+| `response` | `lib/api/treasury-admin.ts:100` | `POST /admin/treasury/operations/:param/signatures` |
+| `response` | `lib/api/treasury-admin.ts:110` | `POST /admin/treasury/operations/:param/submit` |
+| `response` | `lib/api/treasury-admin.ts:119` | `POST /admin/treasury/operations/:param/cancel` |
+| `sendVitals` | `lib/observability/vitals.ts:129` | `POST /telemetry/vitals` |
+| `sendVitals` | `lib/observability/vitals.ts:136` | `POST /telemetry/vitals` |
 
-> **Backend route coverage:** pending generation against the pinned checkout (`OracleDesk/OracleDesk-Backend` @ `PENDING_PINNED_COMMIT_SHA`). Run `node scripts/gen-api-docs.mjs --backend /path/to/OracleDesk-Backend --write` to populate the mounted-route coverage table.
+### Backend route coverage (`OracleDesk/OracleDesk-Backend` @ `3a2a1b0411fde860341d86c8b7a71294ec8f6bb8`)
+
+- **Used:** 48 · **Available but unused:** 64 · **Called but missing:** 14
+
+| Status | Method & Path | Middleware | Frontend call sites |
+|---|---|---|---|
+| used | `GET /admin/admins` | `requireAuth`, `requirePermission('admin.read')`, `requireStepUp` | `res`, `res`, `res`, `res`, `res`, `getAdmins` |
+| used | `POST /admin/admins/grant` | `requireAuth`, `requirePermission('admin.manage', { audit: false })`, `requireStepUp` | `grantMutation` |
+| used | `POST /admin/admins/revoke` | `requireAuth`, `requirePermission('admin.manage', { audit: false })`, `requireStepUp` | `revokeMutation` |
+| used | `POST /admin/agents/:agent/pause` | `requireAuth`, `requirePermission('agents.manage')` | `pauseAgent` |
+| used | `POST /admin/agents/:agent/resume` | `requireAuth`, `requirePermission('agents.manage')` | `resumeAgent` |
+| used | `GET /admin/agents/controls` | `requireAuth`, `requirePermission('agents.manage')` | `getAgentControls` |
+| used | `GET /admin/chain/spec-compat` | `requireAuth`, `requirePermission('admin.read')` | `getSpecCompat` |
+| used | `GET /admin/disputes` | `requireAuth`, `requirePermission('disputes.manage')` | `listDisputes` |
+| used | `POST /admin/disputes/:id/ack` | `requireAuth`, `requirePermission('disputes.manage')` | `ackDispute` |
+| used | `POST /admin/reconciliation/run` | `requireAuth`, `requirePermission('reconciliation.run')` | `triggerReconcileRun` |
+| used | `GET /admin/reconciliation/runs` | `requireAuth`, `requirePermission('reconciliation.run')` | `listReconcileRuns` |
+| used | `GET /admin/reconciliation/runs/:id` | `requireAuth`, `requirePermission('reconciliation.run')` | `getReconcileRun` |
+| used | `GET /admin/roles` | `requireAuth`, `requirePermission('admin.read')` | `res`, `res` |
+| used | `GET /admin/trace-audit` | `requireAuth`, `requirePermission('trace_audit.run')` | `getTraceAudit` |
+| used | `POST /admin/trace-audit/run` | `requireAuth`, `requirePermission('trace_audit.run')` | `runTraceAudit` |
+| used | `GET /admin/treasury/operations` | `requireAuth`, `requirePermission('treasury.read')` | `response` |
+| used | `GET /admin/treasury/operations/:id` | `requireAuth`, `requirePermission('treasury.read')` | `response` |
+| used | `POST /admin/treasury/operations/:id/cancel` | `requireAuth`, `requirePermission('treasury.operate')`, `requireStepUp` | `response` |
+| used | `POST /admin/treasury/operations/:id/signatures` | `requireAuth`, `requirePermission('treasury.operate')`, `requireStepUp` | `response` |
+| used | `POST /admin/treasury/operations/:id/submit` | `requireAuth`, `requirePermission('treasury.operate')`, `requireStepUp` | `response` |
+| used | `POST /auth/challenge` | `authLimiter` | `requestChallenge` |
+| used | `GET /auth/challenge/pow` | `authLimiter` | `powRes` |
+| used | `POST /auth/refresh` | `authLimiter`, `requireAuth` | `refreshSession` |
+| used | `POST /auth/verify` | `authLimiter` | `verifyChallenge` |
+| used | `GET /leaderboard` | — | `getLeaderboard` |
+| used | `GET /markets` | — | `listMarkets` |
+| used | `GET /markets/:id` | — | `getMarket` |
+| used | `POST /markets/generate` | `generateLimiter`, `requireAuth`, `requirePermission('markets.generate')`, `idempotent({ required: true })` | `triggerMarketGeneration` |
+| used | `GET /markets/generation-status/:jobId` | `requireAuth` | `getMarketGenerationStatus` |
+| used | `GET /markets/on-chain/:onChainMarketId` | — | `getMarketByOnChainId` |
+| used | `GET /markets/on-chain/:onChainMarketId/provenance` | `provenanceLimiter` | `getMarketProvenanceByOnChainId` |
+| used | `GET /oracle/markets/:marketId/resolution` | — | `getResolution` |
+| used | `GET /portfolio` | — | `getPortfolio` |
+| used | `GET /portfolio/positions` | — | `getPositions` |
+| used | `GET /portfolio/stats` | — | `getPlatformStats` |
+| used | `GET /traces` | — | `listTraces` |
+| used | `GET /traces/:id` | — | `getTrace` |
+| used | `POST /traces/:id/unlock` | `requireAuth`, `idempotent()` | `unlockDailyPass` |
+| used | `GET /traces/access/allowance` | `requireAuth` | `getSpendingAllowance` |
+| used | `PUT /traces/access/allowance` | `requireAuth`, `idempotent()` | `setSpendingAllowance` |
+| used | `GET /traces/payments` | `requireAuth` | `getPaymentEventsWithValidation` |
+| used | `POST /traces/verify` | `requireAuth`, `idempotent()` | `verifyTrace` |
+| used | `GET /trade/copy` | `requireAuth` | `listCopyTrades` |
+| used | `POST /trade/copy` | `requireAuth`, `idempotent({ required: true })` | `initiateCopyTrade` |
+| used | `GET /trade/copy/:id` | `requireAuth` | `getCopyTrade` |
+| used | `PATCH /trade/copy/:id/confirm` | `requireAuth`, `idempotent()` | `confirmCopyTrade` |
+| used | `GET /trade/copy/quote` | `requireAuth` | `getCopyTradeQuote` |
+| used | `GET /wallets/:address/stats` | — | `getWalletStats` |
+| available-but-unused | `GET /account/devices` | `requireAuth` | — |
+| available-but-unused | `DELETE /account/devices/:id` | `requireAuth` | — |
+| available-but-unused | `PATCH /account/devices/:id` | `requireAuth` | — |
+| available-but-unused | `GET /admin/agent-decisions` | `requireAuth`, `requirePermission('admin.read')` | — |
+| available-but-unused | `GET /admin/agent-decisions/cycles` | `requireAuth`, `requirePermission('admin.read')` | — |
+| available-but-unused | `GET /admin/agent-decisions/cycles/:cycleId` | `requireAuth`, `requirePermission('admin.read')` | — |
+| available-but-unused | `GET /admin/agents/keys` | `requireAuth`, `requirePermission('agents.manage')` | — |
+| available-but-unused | `GET /admin/audit` | `requireAuth`, `requirePermission('admin.audit.read')`, `requireStepUp` | — |
+| available-but-unused | `GET /admin/chain/signing-keys` | `requireAuth`, `requirePermission('chain.signing_keys')`, `requireStepUp` | — |
+| available-but-unused | `POST /admin/chain/signing-keys/:publicKey/retire` | `requireAuth`, `requirePermission('chain.signing_keys')`, `requireStepUp` | — |
+| available-but-unused | `POST /admin/chain/signing-keys/register` | `requireAuth`, `requirePermission('chain.signing_keys')`, `requireStepUp` | — |
+| available-but-unused | `GET /admin/crons/:job/runs` | `requireAuth`, `requirePermission('admin.read')` | — |
+| available-but-unused | `POST /admin/disputes/:id/cancel-tx` | `requireAuth`, `requirePermission('disputes.manage')` | — |
+| available-but-unused | `POST /admin/disputes/:id/void-tx` | `requireAuth`, `requirePermission('disputes.manage')` | — |
+| available-but-unused | `GET /admin/execution-quality` | `requireAuth`, `requirePermission('admin.read')` | — |
+| available-but-unused | `GET /admin/fees` | `requireAuth`, `requirePermission('admin.read')` | — |
+| available-but-unused | `GET /admin/generation-runs` | `requireAuth`, `requirePermission('markets.generate')` | — |
+| available-but-unused | `POST /admin/generation-runs` | `requireAuth`, `requirePermission('markets.generate')`, `requireStepUp` | — |
+| available-but-unused | `GET /admin/generation-runs/:id` | `requireAuth`, `requirePermission('markets.generate')` | — |
+| available-but-unused | `POST /admin/generation-runs/:id/cancel` | `requireAuth`, `requirePermission('markets.generate')`, `requireStepUp` | — |
+| available-but-unused | `POST /admin/generation-runs/:id/retry` | `requireAuth`, `requirePermission('markets.generate')`, `requireStepUp` | — |
+| available-but-unused | `GET /admin/llm/canary` | `requireAuth`, `requirePermission('admin.read')` | — |
+| available-but-unused | `POST /admin/llm/canary/demotion` | `requireAuth`, `requirePermission('agents.manage')`, `requireStepUp` | — |
+| available-but-unused | `GET /admin/portfolio` | `requireAuth`, `requirePermission('admin.read')` | — |
+| available-but-unused | `GET /admin/portfolio/positions` | `requireAuth`, `requirePermission('admin.read')` | — |
+| available-but-unused | `GET /admin/risk/portfolio` | `requireAuth`, `requirePermission('admin.read')` | — |
+| available-but-unused | `GET /admin/risk/portfolio/history` | `requireAuth`, `requirePermission('admin.read')` | — |
+| available-but-unused | `POST /admin/risk/portfolio/run` | `requireAuth`, `requirePermission('agents.manage')`, `idempotent()` | — |
+| available-but-unused | `GET /admin/status` | `requireAuth`, `requirePermission('admin.read')` | — |
+| available-but-unused | `GET /admin/trace-audit/foreign-copies` | `requireAuth`, `requirePermission('admin.read')` | — |
+| available-but-unused | `POST /admin/trace-audit/foreign-copies/:id/ack` | `requireAuth`, `requirePermission('admin.read')`, `requireStepUp` | — |
+| available-but-unused | `GET /admin/treasury` | `requireAuth`, `requirePermission('treasury.read')` | — |
+| available-but-unused | `POST /admin/treasury/operations` | `requireAuth`, `requirePermission('treasury.operate')`, `requireStepUp` | — |
+| available-but-unused | `POST /admin/treasury/operations/:id/record` | `requireAuth`, `requirePermission('treasury.operate')`, `requireStepUp` | — |
+| available-but-unused | `GET /admin/treasury/operations/:id/sep7` | `requireAuth`, `requirePermission('treasury.read')` | — |
+| available-but-unused | `POST /admin/treasury/operations/:id/sep7` | `requireAuth`, `requirePermission('treasury.operate')`, `requireStepUp` | — |
+| available-but-unused | `GET /agents/calibration` | — | — |
+| available-but-unused | `POST /agents/calibration/recompute` | `requireAuth`, `requirePermission('calibration.recompute')` | — |
+| available-but-unused | `GET /auth/contract/challenge` | `authLimiter` | — |
+| available-but-unused | `POST /auth/contract/verify` | `authLimiter` | — |
+| available-but-unused | `GET /markets/:id/provenance` | `provenanceLimiter` | — |
+| available-but-unused | `GET /markets/on-chain/:onChainMarketId/state` | — | — |
+| available-but-unused | `GET /reports` | — | — |
+| available-but-unused | `GET /reports/:date` | — | — |
+| available-but-unused | `GET /reports/latest` | — | — |
+| available-but-unused | `GET /schemas` | — | — |
+| available-but-unused | `GET /schemas/:param` | — | — |
+| available-but-unused | `GET /signer/markets` | `signerLimiter` | — |
+| available-but-unused | `POST /signer/markets/:marketId/attest/prepare` | `signerLimiter` | — |
+| available-but-unused | `POST /signer/markets/:marketId/attest/submit` | `signerLimiter` | — |
+| available-but-unused | `GET /signer/markets/:marketId/evidence` | `signerLimiter` | — |
+| available-but-unused | `POST /signer/markets/:marketId/evidence/:evidenceId/publish/prepare` | `signerLimiter` | — |
+| available-but-unused | `POST /signer/markets/:marketId/evidence/:evidenceId/publish/submit` | `signerLimiter` | — |
+| available-but-unused | `POST /signer/markets/:marketId/evidence/bundle` | `signerLimiter` | — |
+| available-but-unused | `GET /signer/markets/:marketId/progress` | `signerLimiter` | — |
+| available-but-unused | `GET /traces/:id/key` | `requireAuth` | — |
+| available-but-unused | `POST /traces/access/preauthorize` | `requireAuth` | — |
+| available-but-unused | `POST /traces/payment-intents` | `requireAuth` | — |
+| available-but-unused | `GET /traces/payment-intents/:id` | `requireAuth` | — |
+| available-but-unused | `POST /traces/payment-intents/:id/submit` | `requireAuth` | — |
+| available-but-unused | `GET /trade/copy/summary` | `requireAuth` | — |
+| available-but-unused | `POST /x402/allowance/commit` | `idempotent({ required: true })` | — |
+| available-but-unused | `POST /x402/allowance/release` | `idempotent({ required: true })` | — |
+| available-but-unused | `POST /x402/allowance/reserve` | `idempotent({ required: true })` | — |
+| called-but-missing | `GET /auth/session` | — | `getSession` (`lib/api/auth.ts:208`) |
+| called-but-missing | `POST /auth/logout` | — | `run` (`lib/api/auth.ts:230`) |
+| called-but-missing | `POST /auth/upgrade` | — | `response` (`lib/api/auth.ts:256`) |
+| called-but-missing | `GET /notifications/vapid-key` | — | `getVapidKey` (`lib/api/notifications.ts:57`) |
+| called-but-missing | `PUT /notifications/subscriptions` | — | `putSubscription` (`lib/api/notifications.ts:65`) |
+| called-but-missing | `DELETE /notifications/subscriptions/:param` | — | `deleteSubscription` (`lib/api/notifications.ts:71`) |
+| called-but-missing | `GET /notifications/subscriptions` | — | `listSubscriptions` (`lib/api/notifications.ts:75`) |
+| called-but-missing | `GET /admin/chain/transactions` | — | `listOutbox` (`lib/api/outbox-admin.ts:127`) |
+| called-but-missing | `GET /admin/chain/transactions/:param` | — | `getOutboxRow` (`lib/api/outbox-admin.ts:144`) |
+| called-but-missing | `POST /admin/chain/transactions/:param/recover` | — | `recoverOutboxRow` (`lib/api/outbox-admin.ts:154`) |
+| called-but-missing | `POST /admin/chain/transactions/:param/rerun-handler` | — | `rerunOutboxHandler` (`lib/api/outbox-admin.ts:165`) |
+| called-but-missing | `POST /admin/chain/transactions/:param/abandon` | — | `abandonOutboxRow` (`lib/api/outbox-admin.ts:176`) |
+| called-but-missing | `POST /admin/treasury/operations/prepare` | — | `response` (`lib/api/treasury-admin.ts:75`) |
+| called-but-missing | `POST /telemetry/vitals` | — | `sendVitals` (`lib/observability/vitals.ts:129`), `sendVitals` (`lib/observability/vitals.ts:136`) |
 
 <!-- END GENERATED:API_CALL_MAP -->

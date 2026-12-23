@@ -6,9 +6,11 @@ import {
   type ContractKey,
   type IntegrityResult,
 } from "./contract-check";
+import { setSpecFingerprintSource } from "./spec-errors";
 import { CONTRACTS } from "./config";
+import { invalidateTradeV2Capability } from "./trade-v2";
 import { rpcServer } from "./clients";
-import { ledgerClock, type LedgerClock, type LedgerInfo } from "./ledger-clock";
+import { ledgerClock, type LedgerClock } from "./ledger-clock";
 import { invalidateSigningEpoch, rpcNetworkEpoch } from "./rpc-network-guard";
 
 export type MonitorStatus = "initial" | "ok" | "rechecking" | "failed" | "unchecked";
@@ -68,11 +70,12 @@ export class IntegrityMonitor {
   private running = false;
   private checking = false;
   private tickCounter = 0;
+  private cachedSnapshot?: MonitorSnapshot;
 
   constructor(private readonly deps: IntegrityMonitorDeps) {}
 
   snapshot = (): MonitorSnapshot => {
-    return {
+    return this.cachedSnapshot ??= {
       status: this.status,
       results: this.results,
       executables: { ...this.executables },
@@ -89,6 +92,7 @@ export class IntegrityMonitor {
 
   private notify = (): void => {
     this.epoch++;
+    this.cachedSnapshot = undefined;
     this.listeners.forEach((fn) => {
       try {
         fn();
@@ -276,6 +280,7 @@ export class IntegrityMonitor {
       } else {
         // No executable changed, instance storage write only (same code)
         this.verifiedAtLedger = latestSeq;
+        this.cachedSnapshot = undefined;
       }
     } finally {
       this.checking = false;
@@ -291,13 +296,31 @@ export function registerQueryInvalidator(fn: () => void) {
   };
 }
 
+const marketCoreUpgradeListeners = new Set<() => void>();
+
+export function onMarketCoreUpgrade(listener: () => void): () => void {
+  marketCoreUpgradeListeners.add(listener);
+  return () => { marketCoreUpgradeListeners.delete(listener); };
+}
+
 export const integrityMonitor = new IntegrityMonitor({
   server: rpcServer,
   clock: ledgerClock,
   check: checkContractIntegrity,
   onChange: (changes) => {
+    if (changes.some((change) => change.contract === "marketCore")) {
+      invalidateTradeV2Capability(CONTRACTS.marketCore);
+      for (const listener of marketCoreUpgradeListeners) listener();
+    }
     queryInvalidator?.();
   },
+});
+
+setSpecFingerprintSource((contract) => {
+  const snapshot = integrityMonitor.snapshot();
+  const result = snapshot.results?.[contract];
+  if (snapshot.status === "initial" || snapshot.status === "rechecking" || !result?.wasmHash) return undefined;
+  return snapshot.executables[contract] === `wasm:${result.wasmHash}` ? result.onChainFingerprint : undefined;
 });
 
 export function useIntegrityMonitor(): MonitorSnapshot {

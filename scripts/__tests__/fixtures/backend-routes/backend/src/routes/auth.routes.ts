@@ -1,0 +1,1 @@
+router.post('/vitals', postVitals);

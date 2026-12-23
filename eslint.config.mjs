@@ -3,6 +3,7 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 import noAriaInvalidWithoutDescribedbyRule from "./eslint-rules/no-aria-invalid-without-describedby.mjs";
+import noLiteralMessageRule from "./eslint-rules/no-literal-message.mjs";
 import noFabricatedDataRule from "./eslint-rules/no-fabricated-data.mjs";
 import requireSafeTextRule from "./eslint-rules/require-safe-text.mjs";
 // React Compiler lint plugin (issue #152). Install with:
@@ -117,6 +118,10 @@ const eslintConfig = defineConfig([
     "lib/stellar/generated/**",
     "lib/format/__tests__/lint-fixtures/**",
   ]),
+  {
+    files: ["app/**/*.{ts,tsx}"],
+    rules: { "no-restricted-globals": ["error", { name: "alert", message: "Use accessible in-app feedback." }] },
+  },
   // React Compiler rules: fail on any new Rules-of-React violation.
   // Directories opted out of the compiler (see next.config.ts) are also
   // excluded here so the lint and compile exclusions stay in sync.

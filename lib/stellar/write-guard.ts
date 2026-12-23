@@ -60,6 +60,29 @@ export function assertCanWrite(ctx: WriteGuardContext): SignerAddress {
     });
   }
 
+  const pending = ctx.monitorStatus === "initial" || ctx.monitorStatus === "rechecking";
+  for (const capability of ctx.requires ?? []) {
+    const definition = CAPABILITIES[capability];
+    const result = ctx.integrity?.[definition.contract];
+    if (pending || !result || result.status === "unchecked") {
+      if ("core" in definition && definition.core && NETWORK_PASSPHRASE === TESTNET_PASSPHRASE) continue;
+      throw new UserFacingError({
+        kind: "contract",
+        code: "CapabilityUnverified",
+        message: "Couldn't verify that the deployed contracts support this action. Try again in a moment.",
+      });
+    }
+    const compatible = result.capabilities?.[capability];
+    if (!compatible?.ok) {
+      const message = "This action isn't available on the deployed contracts yet.";
+      throw new UserFacingError({
+        kind: "contract",
+        code: "CapabilityMissing",
+        message: compatible ? `${message} ${compatible.reason}` : message,
+      });
+    }
+  }
+
   if (ctx.monitorStatus === "initial" || ctx.monitorStatus === "rechecking") {
     throw new UserFacingError({
       kind: "contract",
@@ -111,20 +134,6 @@ export function assertCanWrite(ctx: WriteGuardContext): SignerAddress {
         kind: "contract",
         message: "This app is out of date with the deployed contracts. Trading is disabled until it's updated.",
       });
-    }
-  }
-  if (ctx.requires && ctx.requires.length > 0 && ctx.integrity) {
-    for (const cap of ctx.requires) {
-      const contract = CAPABILITIES[cap].contract;
-      const res = ctx.integrity[contract];
-      if (!res || res.status === "unchecked") continue;
-      const compat = res.capabilities?.[cap];
-      if (!compat?.ok) {
-        throw new UserFacingError({
-          kind: "contract",
-          message: "This action isn't available on the deployed contracts yet.",
-        });
-      }
     }
   }
   if (ctx.accountFunded === false) {

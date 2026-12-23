@@ -166,6 +166,34 @@ describe("assertCanWrite", () => {
     ).toBe(SIGNER_ADDRESS);
   });
 
+  it("blocks optional writes while verification is pending and preserves unchecked testnet core writes", () => {
+    expect(() => assertCanWrite({ ...baseContext, requires: ["marketCore.lp"], monitorStatus: "initial" }))
+      .toThrow(expect.objectContaining({ described: expect.objectContaining({ code: "CapabilityUnverified" }) }));
+
+    const integrity = {
+      marketCore: { contract: "marketCore", id: "C123", status: "unchecked", checkedAtLedger: 0 },
+    } as const;
+    expect(() => assertCanWrite({ ...baseContext, requires: ["marketCore.lp"], integrity }))
+      .toThrow(expect.objectContaining({ described: expect.objectContaining({ code: "CapabilityUnverified" }) }));
+    expect(assertCanWrite({ ...baseContext, requires: ["marketCore.core"], integrity })).toBe(SIGNER_ADDRESS);
+  });
+
+  it("includes the reason when a verified optional capability is missing", () => {
+    expect(() => assertCanWrite({
+      ...baseContext,
+      requires: ["marketCore.lp"],
+      integrity: {
+        marketCore: {
+          contract: "marketCore", id: "C123", status: "compatible", checkedAtLedger: 1,
+          capabilities: { "marketCore.lp": { ok: false, reason: "claim_lp_fees is missing" } },
+        },
+      },
+    })).toThrow(expect.objectContaining({
+      message: expect.stringContaining("claim_lp_fees is missing"),
+      described: expect.objectContaining({ code: "CapabilityMissing" }),
+    }));
+  });
+
   it("throws when RPC network status is mismatch", () => {
     expect(() =>
       assertCanWrite({

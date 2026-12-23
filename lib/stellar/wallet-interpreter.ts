@@ -6,7 +6,7 @@
  */
 import { transition, initialWalletState, viewOf, type WalletEffect, type WalletEvent, type WalletState } from "./wallet-machine";
 import type { WalletKitAdapter } from "./wallet-kit-adapter";
-import type { SyncMessage } from "@/lib/api/cross-tab-sync";
+import type { SyncMessageV1 } from "@/lib/api/cross-tab-sync";
 import { UserFacingError } from "./errors";
 import { isKitUnsupported, modulesSupporting, recordOutcome } from "./wallet-capabilities";
 import { verifySignedEnvelope, type SignedEnvelopeReport } from "./signed-envelope";
@@ -119,15 +119,14 @@ export class WalletInterpreter {
    * Applies a change made in another tab. These never broadcast back, so two
    * tabs cannot ping-pong messages.
    */
-  applyCrossTab = (msg: SyncMessage): void => {
+  applyCrossTab = (msg: SyncMessageV1): void => {
     switch (msg.type) {
-      case "wallet_disconnected":
+      case "wallet-disconnected":
         this.send({ type: "KIT_DISCONNECTED" });
         return;
-      case "wallet_changed":
-      case "wallet-changed": {
-        if (!msg.address || msg.address === this.deps.storedSessionWallet() || !this.kitPromise) {
-          return;
+      case "wallet-changed":
+        if (msg.address && msg.address !== this.deps.storedSessionWallet()) {
+          this.send({ type: "KIT_STATE_UPDATED", address: msg.address, passphrase: null, storedSessionWallet: this.deps.storedSessionWallet() });
         }
         const expectedGen = this.generation;
         void this.kitPromise
@@ -150,9 +149,11 @@ export class WalletInterpreter {
             },
           );
         return;
-      }
-      case "auth_session_changed":
-        this.send({ type: "SESSION_SYNCED", wallet: msg.address || this.deps.storedSessionWallet() });
+      case "session-changed":
+        this.send({ type: "SESSION_SYNCED", wallet: this.deps.storedSessionWallet() });
+        return;
+      case "session-cleared":
+        this.send({ type: "SESSION_SYNCED", wallet: null });
         return;
     }
   };

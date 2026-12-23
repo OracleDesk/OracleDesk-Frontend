@@ -34,6 +34,9 @@ export interface ViewedAddressContextValue {
   setWatch: (address: string, opts?: { internal?: boolean }) => boolean;
   /** Clears the active watch, clearing sessionStorage, URL param, and relevant query caches. */
   clearWatch: () => void;
+  pendingWatch: ViewedAddress | null;
+  confirmPendingWatch: () => void;
+  dismissPendingWatch: () => void;
 }
 
 const ViewedAddressContext = createContext<ViewedAddressContextValue | null>(null);
@@ -58,6 +61,7 @@ export function ViewedAddressProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
 
   const [watchedAddress, setWatchedAddress] = useState<ViewedAddress | null>(null);
+  const [pendingWatch, setPendingWatch] = useState<ViewedAddress | null>(null);
   const [watchError, setWatchError] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
 
@@ -190,7 +194,7 @@ export function ViewedAddressProvider({ children }: { children: ReactNode }) {
         watchError,
         hydrated,
         setWatch,
-        clearWatch,
+        clearWatch, pendingWatch, confirmPendingWatch, dismissPendingWatch,
       };
     }
 
@@ -202,7 +206,7 @@ export function ViewedAddressProvider({ children }: { children: ReactNode }) {
         watchError,
         hydrated,
         setWatch,
-        clearWatch,
+        clearWatch, pendingWatch, confirmPendingWatch, dismissPendingWatch,
       };
     }
 
@@ -213,9 +217,9 @@ export function ViewedAddressProvider({ children }: { children: ReactNode }) {
       watchError,
       hydrated,
       setWatch,
-      clearWatch,
+      clearWatch, pendingWatch, confirmPendingWatch, dismissPendingWatch,
     };
-  }, [watchedAddress, connectedViewed, watchError, hydrated, setWatch, clearWatch]);
+  }, [watchedAddress, connectedViewed, watchError, hydrated, setWatch, clearWatch, pendingWatch, confirmPendingWatch, dismissPendingWatch]);
 
   return (
     <ViewedAddressContext.Provider value={contextValue}>

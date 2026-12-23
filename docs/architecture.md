@@ -223,7 +223,7 @@ which the backend handles idempotently. A saved hash can never be replaced.
 - Read-only clients are memoised by contract, RPC URL, passphrase and timeout. Each generated constructor decodes every base64 spec entry, so the first factory call caches the parsed `Spec`; signer-bound clients are then built with the base `contract.Client` from that spec, keyed by the signer object and `publicKey` in a `WeakMap`. All clients share one `rpc.Server` per URL (`rpcServer`), so quote and simulation calls reuse one HTTP client. `__resetClientCaches()` and `__specBuildCount()` exist only for the cache tests and benchmark.
 - Reads are simulations (no fee, no signature), except the batched market list described below. Write-adjacent reads deliberately stay on simulation so they cannot observe a ledger entry older than the write they are preparing.
 - `node scripts/bench-clients.mjs` measures generated-client construction and quote building against the cached path without network calls.
-- Writes (`useBuy`, `useSell`, `useRedeem`, `useUsdcTransfer`) check that a wallet is connected and on the right network, run fresh contract preflight checks, simulate, then `signAndSend`. A per-address queue serializes complete build/sign/send jobs in this tab and coordinates browser tabs with Web Locks (or a local-storage lease fallback); stale-sequence errors receive one fresh-build retry. The buy, sell, redeem, and USDC-transfer paths can decode the final simulated contract invocation and show its arguments and transaction envelope for review before the wallet prompt.
+- Writes (`useBuy`, `useSell`, `useRedeem`, `useUsdcTransfer`) check that a wallet is connected and on the right network, run fresh contract preflight checks, simulate, then `signAndSend`. A per-address queue serializes complete build/sign/send jobs in this tab and coordinates browser tabs with Web Locks (or a local-storage lease fallback). A stale sequence (`txBadSeq` rejected at submission) triggers one rebuild and re-sign, never a resubmission of the signed envelope: the retried job re-quotes, forces review when a review callback exists, and marks the `awaiting-signature` phase with `retry: "stale-sequence"`. A transaction that reached a ledger and failed is never retried, and pre-signed multisig envelopes are excluded (they are not queued; queued jobs that carry signed XDR must set `retryable: false`). The buy, sell, redeem, and USDC-transfer paths can decode the final simulated contract invocation and show its arguments and transaction envelope for review before the wallet prompt.
 - `useBuy` quotes again immediately before building the transaction and sets `min_shares_out = minOut(quote, slippageBps)`, so slippage is enforced on-chain.
 
 ### Creator liquidity claims
@@ -288,15 +288,31 @@ Every state-changing write (`useBuy`, `useSell`, `useRedeem`, `useUsdcTransfer`)
 
 1. **Fee Preview & Simulation**: Before signing, `usePrepareBuy` and `usePrepareUsdcTransfer` simulate the transaction. `lib/stellar/fees.ts` calculates `feeBreakdown` (inclusion fee, resource fee, and Soroban resource footprint) and computes `spendableXlm` from the account ledger entry following CAP-33 rules (`minBalance = (2 + numSubEntries + numSponsoring - numSponsored) * baseReserve`). If spendable XLM is below the estimated total fee, the UI disables submission with an exact deficit warning.
 2. **Observable Lifecycle Phases**: `useTxRunner` drives the transaction through typed phases:
-   - `building` → `simulating` → `awaiting-signature` → `submitting` (hash available) → `pending` (polling with backoff) → `confirmed` | `failed` | `expired`.
+   - `building` → `simulating` → `awaiting-signature` → `submitting` (hash available) → `pending` (polling with backoff) → `confirmed` | `confirmed-undecoded` | `failed` | `expired`.
    - Expiration is determined from `latestLedgerCloseTime` reported by Stellar RPC, not the browser clock.
    - Statuses and errors (`PENDING`, `DUPLICATE`, `TRY_AGAIN_LATER`, `ERROR`, `txBadSeq`, `op_low_reserve`, etc.) are mapped cleanly to `TxDescribedError`.
+   - Buys and sells share one submit path (`submitTrade` in `lib/hooks/useStellar.ts`), so both are tracked, show the signing deadline and can be superseded with `cancelSigning`. Before submission the wallet network epoch and the RPC network epoch are both re-checked.
 3. **Session Transaction Tracker (`lib/stellar/tx-tracker.tsx`)**:
    - `TransactionTrackerProvider` mounted in `WalletProvider` captures every submitted transaction as soon as the hash is known.
-   - Transactions are serialized to `sessionStorage` (`oracledesk_pending_txs`) with BigInt amounts as strings, resuming polling on page reload.
+   - Transactions are serialized to `localStorage` under per-network, per-holder v2 keys (`oracledesk_pending_txs:v2:<sha256(passphrase)[:16]>:<holder>`) with BigInt amounts as strings, resuming polling on page reload without cross-network or cross-account overwrites. Legacy `oracledesk_pending_txs:<holder>` keys are migrated per network on load and deleted only after all per-network writes succeed.
+   - Registered as an `evidence` store (`tx-tracker`) in `lib/storage/quota.ts`. When `saveRecords` fails (e.g. `QuotaExceededError` or blocked storage), `track()` returns `{ ok: false, reason }`, the record stays in memory marked `unsaved: true`, `<TxToastContainer />` displays a persistent warning with the transaction hash, and the provider retries saving after `ensureHeadroom()`.
    - Polling across multiple browser tabs is coordinated with `BroadcastChannel("oracledesk-tx")` to ensure only one tab polls the RPC server.
    - Upon confirmation, `tradeInvalidationKeys` performs React Query cache invalidations across market, positions, and balance queries even if the initiating component unmounted.
    - The `<TxToastContainer />` component (`components/ui/tx-toast.tsx`) renders accessible toasts announcing state transitions and supports resuming premium daily pass activation follow-ups.
+
+### Busy network
+
+When `sendTransaction` answers `TRY_AGAIN_LATER`, `sendWithRetry` (`lib/stellar/resubmit.ts`) resends the identical signed envelope with 1, 2, 3, then 5 s backoff; the phase is `submitting` with `retrying`. It stops 5 s of ledger time before `maxTime` (inner `maxTime` for fee bumps), or after 30 s for envelopes without one, and stops at once if the ledger clock can't be read. `DUPLICATE` is treated as accepted. Exhaustion is `TRY_AGAIN_LATER_EXHAUSTED`: nothing was accepted, so signing again is safe. The lifecycle, multisig and trustline paths all use it.
+
+### Confirmation polling
+
+Polling always terminates: on a terminal status, on ledger time passing `maxTime` (`expired`), after `TX_POLL_MAX_MS` on the wall clock (`CONFIRMATION_UNKNOWN`, since the transaction may still land), or on `abort()`. A read hanging over 10 s counts as an error. After `TX_POLL_FAILOVER_AFTER` consecutive errors, reads move to a healthy endpoint other than the pinned one; submission never moves. A `NOT_FOUND` from a node behind the highest ledger seen never proves expiry. A wrong-network error ends polling at once.
+
+When the owning component unmounts, `handoff()` stops lifecycle polling and the run settles from the tracker (`waitFor`), with `value` undefined. A run that hasn't submitted rejects with `MONITORING_DETACHED`.
+
+### Failures on chain
+
+`describeFailedTransaction` (`lib/stellar/tx-failure.ts`) reads the typed result (unwrapping fee bumps), operation codes and events from `getTransaction`. Token failures are attributed by the event's contract id and described with the SAC table in `lib/errors/sac-errors.ts`.
 
 ## Reading contract results
 
@@ -473,15 +489,19 @@ The frontend verifies that the deployed contracts match the bundled TypeScript b
    - Right before requesting wallet signature (`awaiting-signature`), `ensureFresh()` guarantees that ledger-check age is < 15 seconds, forcing an immediate probe if stale.
    - `IntegrityBanner.tsx` displays live state: `rechecking` (yellow), `failed` (red, with reload/details), or brief `ok` notice on upgrade without blocking normal operations.
 
+### Trade entrypoints
+
+Trade detection caches verified capabilities by network, contract ID, and Wasm hash. RPC failures leave the trade shape unknown. The buy ticket requires explicit consent before retrying with legacy fallback, and legacy transactions show the missing deadline and price protection in review. Prepared trades retain the Wasm hash for review and pre-sign checks.
+
 ### Contract capabilities (`lib/stellar/capabilities.ts`, `lib/stellar/capability-registry.ts`)
 
 Instead of treating any spec difference as a total mismatch, `resolveCapabilities` compares the on-chain `contractspecv0` structurally (function inputs/outputs and all reachable UDTs: structs, unions, ordered enums, and superset-compatible error enums; doc strings and entry order are ignored):
 
 - `match`: fingerprint equals the bundled spec.
-- `compatible`: core capabilities pass while some optional capabilities (`marketCore.buyV2`, `marketCore.splitMerge`, `registry.chainedTraces`, `treasury.vault`, etc.) are missing or incompatible. `IntegrityBanner` shows a quiet expandable info strip and core trading stays enabled.
+- `compatible`: core capabilities pass while some optional capabilities (`marketCore.buyV2`, `marketCore.lp`, `registry.chainedTraces`, `treasury.vault`, etc.) are missing or incompatible. `IntegrityBanner` shows a quiet expandable info strip and core trading stays enabled.
 - `mismatch`: any `core` capability fails.
 
-`useContractCapabilities()` and `getCapabilitySnapshot()` share the React Query cache and `sessionStorage` (`oracledesk_wasm_caps_v1_<wasmHash>_<BUILD_ID>`). `<RequiresCapability cap="..." fallback={...}>` gates optional UI, and `assertCanWrite` enforces `requires?: Capability[]`. Operators can inspect any deployed contract with `node scripts/capabilities-report.mjs --contract <C...> --rpc <url>`.
+`useContractCapabilities()` and the write guard read the live integrity monitor. LP actions, position transfers, and resolver liveness have independent capability entries. Optional writes require verified support and fail closed while the monitor is pending or unchecked. `getCapabilitySnapshot()` exposes a standalone check, and spec results are cached by Wasm hash and build ID. `<RequiresCapability cap="..." fallback={...}>` gates optional UI, and `assertCanWrite` enforces `requires?: Capability[]`. Contract error names come from the verified on-chain spec fingerprint. Reused numbers without a verified mapping are displayed numerically. Operators can inspect any deployed contract with `node scripts/capabilities-report.mjs --contract <C...> --rpc <url>`.
 
 ## Viewed address vs signer (Watch-only mode)
 
@@ -517,6 +537,7 @@ Every origin-scoped store is classified and registered with `lib/storage/quota.t
 |---|---|---|---|
 | x402 payment journal | `evidence` | IndexedDB | `oracledesk-x402` / store `payments` |
 | Pending daily-pass payments | `evidence` | localStorage | `oracledesk_pending_payments_v1` |
+| Transaction tracker | `evidence` | localStorage | `oracledesk_pending_txs:v2:<passphraseTag>:<holder>` |
 | Copy-trade outbox | `evidence` | localStorage | `oracledesk_copy_outbox:<wallet>` |
 | Persistence record | `preference` | localStorage | `oracledesk_storage_persist_v1` |
 | Inbox notifications | `preference` | IndexedDB | `oracledesk-inbox` |
@@ -678,3 +699,11 @@ Not yet implemented: filters on the agent address and publish time, which need r
 Cross-origin x402 services must send:
 - `Access-Control-Allow-Origin`
 - `Access-Control-Expose-Headers: PAYMENT-RESPONSE, PAYMENT-REQUIRED`
+
+### Reviewed Stellar writes
+
+The prepared-write review covers buys, sells, redeems, USDC transfers, LP fee
+claims, LP role transfers, pool claims, market expiry and fallback opening.
+Expiry and fallback read the outcome from the reviewed simulation's market and
+resolver state changes. The pending transaction tracker persists each of these
+writes under the signing wallet.

@@ -71,13 +71,21 @@ function buildMarketCoreFixtureSpec(): xdr.ScSpecEntry[] {
   );
   const optionalFns = [
     ...CAPABILITIES["marketCore.buyV2"].fns,
-    ...CAPABILITIES["marketCore.splitMerge"].fns,
+    ...CAPABILITIES["marketCore.lp"].fns,
   ].map((name) => makeFnEntry(name, [{ name: "market_id", type: U64 }], [I128]));
 
   return [marketStruct, errorEnum, ...coreFns, ...optionalFns];
 }
 
 describe("Contract capabilities", () => {
+  it("negotiates the new market capabilities against the generated develop spec", () => {
+    const entries = capabilitySpecs.marketCore.map((entry) => xdr.ScSpecEntry.fromXDR(entry, "base64"));
+    const capabilities = resolveCapabilities("marketCore", entries, entries);
+    for (const key of ["core", "lp", "transferPosition", "redeemMany", "lifecycle", "twap"] as const) {
+      expect(capabilities[`marketCore.${key}`], key).toEqual({ ok: true });
+    }
+  });
+
   it("capability-specs.json contains entries for all 4 contracts and CAPABILITIES registry is non-empty", () => {
     expect(Object.keys(capabilitySpecs).sort()).toEqual([
       "marketCore",
@@ -90,9 +98,9 @@ describe("Contract capabilities", () => {
     }
   });
 
-  it("old market-core spec (without buy_v2/split/merge): core ok, buyV2/splitMerge false", () => {
+  it("old market-core spec (without buy_v2 and LP entrypoints): core ok, buyV2/lp false", () => {
     const bundled = buildMarketCoreFixtureSpec();
-    const optionalFns = new Set(["buy_v2", "sell_v2", "split", "merge"]);
+    const optionalFns = new Set<string>([...CAPABILITIES["marketCore.buyV2"].fns, ...CAPABILITIES["marketCore.lp"].fns]);
     const oldOnChain = bundled.filter((e) => {
       if (e.arm() !== "functionV0") return true;
       const fnName = (e.value() as xdr.ScSpecFunctionV0).name().toString();
@@ -102,7 +110,7 @@ describe("Contract capabilities", () => {
     const caps = resolveCapabilities("marketCore", oldOnChain, bundled);
     expect(caps["marketCore.core"]).toEqual({ ok: true });
     expect(caps["marketCore.buyV2"]?.ok).toBe(false);
-    expect(caps["marketCore.splitMerge"]?.ok).toBe(false);
+    expect(caps["marketCore.lp"]?.ok).toBe(false);
   });
 
   it("new spec: all bundled capabilities true", () => {
@@ -110,7 +118,7 @@ describe("Contract capabilities", () => {
     const caps = resolveCapabilities("marketCore", bundled, bundled);
     expect(caps["marketCore.core"]).toEqual({ ok: true });
     expect(caps["marketCore.buyV2"]).toEqual({ ok: true });
-    expect(caps["marketCore.splitMerge"]).toEqual({ ok: true });
+    expect(caps["marketCore.lp"]).toEqual({ ok: true });
   });
 
   it("buy with an extra arg is incompatible with reason naming the arg", () => {
@@ -166,7 +174,7 @@ describe("Contract capabilities", () => {
     }
   });
 
-  it("error enum adds codes -> ok; renumbers a mapped code -> core fail", () => {
+  it("error numbers can change without changing the invocation ABI", () => {
     const bundled = buildMarketCoreFixtureSpec();
     const addedOnChain = bundled.map((e) => {
       if (e.arm() !== "udtErrorEnumV0") return e;
@@ -201,7 +209,7 @@ describe("Contract capabilities", () => {
         }),
       );
     });
-    expect(resolveCapabilities("marketCore", renumberedOnChain, bundled)["marketCore.core"]?.ok).toBe(false);
+    expect(resolveCapabilities("marketCore", renumberedOnChain, bundled)["marketCore.core"]).toEqual({ ok: true });
   });
 
   it("doc-only changes and entry order do not affect results", () => {

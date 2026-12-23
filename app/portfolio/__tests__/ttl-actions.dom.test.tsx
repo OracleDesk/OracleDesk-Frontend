@@ -1,19 +1,24 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import PortfolioPage from "../page";
 import { fakeWallet, FAKE_ADDRESS } from "@/lib/stellar/testing/fake-wallet";
 import { xdr } from "@stellar/stellar-sdk";
 
-const { mockState } = vi.hoisted(() => ({
+const { mockState, closePosition } = vi.hoisted(() => ({
+  closePosition: vi.fn(),
   mockState: {
     wallet: null as any,
     isWatching: false,
     positionsRows: [] as any[],
     redeemables: [] as any[],
   },
+}));
+
+vi.mock("@/components/portfolio/recent-activity-log", () => ({
+  RecentActivityLog: () => null,
 }));
 
 // Mock WalletContext
@@ -61,7 +66,7 @@ vi.mock("@/lib/portfolio/useValuation", () => ({
 
 const dummyKey = xdr.LedgerKey.contractData(
   new xdr.LedgerKeyContractData({
-    contract: new xdr.ScAddress(xdr.ScAddressType.scAddressTypeContract(), Buffer.alloc(32)),
+    contract: xdr.ScAddress.scAddressTypeContract(Buffer.alloc(32)),
     key: xdr.ScVal.scvSymbol("Market"),
     durability: xdr.ContractDataDurability.persistent(),
   }),
@@ -95,6 +100,7 @@ vi.mock("@/lib/hooks/useStellar", async () => {
         scanLimited: false,
       },
       states: {},
+      notices: [],
       scanning: false,
       running: false,
       restoring: false,
@@ -107,6 +113,9 @@ vi.mock("@/lib/hooks/useStellar", async () => {
       cancel: vi.fn(),
     }),
     useWriteGuard: () => vi.fn(),
+    useLedgerNow: () => ({ data: 100n }),
+    useSell: () => ({ isPending: false, mutateAsync: closePosition }),
+    useRedeem: () => ({ isPending: false, mutateAsync: vi.fn() }),
     reviewPreparedWrite: vi.fn(async (prep: any) => ({ prepared: prep })),
     submitPrepared: vi.fn(async () => ({ value: 0n, txHash: "abc", ledger: 100 })),
   };
@@ -154,6 +163,26 @@ describe("Portfolio TTL badges and Keep Alive actions (Issue #304)", () => {
     mockState.wallet = fakeWallet("connected");
     mockState.redeemables = [];
     mockState.positionsRows = [];
+  });
+
+  it("submits a full close for the wallet position and announces confirmation", async () => {
+    closePosition.mockResolvedValueOnce({ txHash: "confirmed" });
+    mockState.positionsRows = [{
+      marketId: 1n,
+      yes: 10n,
+      no: 0n,
+      market: { close_time: 101n, status: { tag: "Open" } },
+      settlement: null,
+      yesBps: null,
+      valueRaw: null,
+      archived: false,
+    }];
+    renderPortfolio();
+    fireEvent.click(screen.getByRole("button", { name: "Close YES" }));
+    await waitFor(() => expect(closePosition).toHaveBeenCalledWith(expect.objectContaining({
+      marketId: 1n, outcome: "Yes", shares: 10n, mode: "all", review: expect.any(Function),
+    })));
+    expect(await screen.findByText("Close YES confirmed on market #1")).toBeTruthy();
   });
 
   it("renders 'Storage expires in ~N days' badge for live positions and 'Needs restore' for archived", () => {

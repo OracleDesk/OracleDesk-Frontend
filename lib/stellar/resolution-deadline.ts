@@ -1,4 +1,4 @@
-import { xdr, StrKey } from "@stellar/stellar-sdk";
+import { xdr, StrKey, nativeToScVal } from "@stellar/stellar-sdk";
 import { marketCore, resolver, rpcServer, type Signer } from "./clients";
 import { CONTRACTS } from "./config";
 import { describeError } from "./errors";
@@ -46,23 +46,6 @@ export type ExpiryPreview =
       detail: string;
     };
 
-/** Gates UI on the deployed resolver spec declaring the liveness entrypoints. */
-export function supportsExpiryAndFallback(): boolean {
-  try {
-    const spec = resolver().spec;
-    const fns = (spec as { funcs?: () => Array<{ name?: () => string }> }).funcs?.() ?? [];
-    if (fns.length === 0) return true;
-    const names = new Set(fns.map((f) => (typeof f.name === "function" ? f.name() : "")));
-    return (
-      names.has("resolution_deadline") &&
-      names.has("expire_market") &&
-      names.has("open_fallback")
-    );
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Pure phase computation from ledger time. Never treats a boundary as passed
  * while `uncertaintySecs` overlaps it.
@@ -105,7 +88,7 @@ function readHybridKeyScVal(marketId: bigint): xdr.ScVal {
       xdr.ScSpecTypeDef.scSpecTypeUdt(new xdr.ScSpecTypeUdt({ name: "DataKey" })),
     );
   }
-  return xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Hybrid"), xdr.nativeToScVal(marketId, { type: "u64" })]);
+  return xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Hybrid"), nativeToScVal(marketId, { type: "u64" })]);
 }
 
 async function readHybridFallbackAfter(marketId: bigint): Promise<bigint | null> {
@@ -116,7 +99,7 @@ async function readHybridFallbackAfter(marketId: bigint): Promise<bigint | null>
     if (!entry) return null;
     const val = entry.val.contractData().val();
     const spec = resolver().spec;
-    const decoded = spec.scValToNative(val) as HybridConfig | undefined;
+    const decoded = spec.scValToNative(val, xdr.ScSpecTypeDef.scSpecTypeUdt(new xdr.ScSpecTypeUdt({ name: "HybridConfig" }))) as HybridConfig | undefined;
     if (decoded && decoded.fallback_after !== undefined) {
       return BigInt(decoded.fallback_after);
     }

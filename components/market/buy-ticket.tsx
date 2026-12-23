@@ -9,6 +9,10 @@ const MultisigReview = dynamic(() => import("@/components/multisig-review").then
 import { PendingValue } from "@/components/pending-value";
 import { SourceTag } from "@/components/ui/source-tag";
 import { TxReview, shouldSkipTxReview } from "@/components/tx-review";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { bpsToPercent, formatUsdc } from "@/lib/stellar/units";
+import type { ErrorCode } from "@/lib/errors/codes";
+import { describeError } from "@/lib/stellar/errors";
 import { LiveRegion } from "@/components/ui/live-region";
 import { quoteAnnouncement } from "@/lib/ui/quote-announcement";
 import { parseOnChainMarketId, routes } from "@/lib/routes";
@@ -17,6 +21,7 @@ import {
   useAccountAuth,
   useAccountReserve,
   useBuy,
+  type BuyParams,
   useEnableUsdc,
   useExactBuyQuote,
   useLedgerNow,
@@ -78,7 +83,7 @@ export type BuyResultState = {
 
 function ticketError(described: {
   kind: "no-trustline" | "wrong-network" | "expired" | "contract" | "unknown";
-  errorCode: string;
+  errorCode: ErrorCode;
   message: string;
   params?: Record<string, string | number>;
 }): UserFacingError {
@@ -101,13 +106,17 @@ function renderTxPhase(phase: TxPhase): string | null {
     case "simulating":
       return "Simulating transaction…";
     case "awaiting-signature":
-      return "Waiting for your wallet…";
+      return phase.retry ? "Your account sequence changed; sign the rebuilt transaction." : "Waiting for your wallet…";
     case "submitting":
-      return "Sending to the network…";
+      return phase.retrying ? "Network busy, retrying…" : "Sending to the network…";
     case "pending":
       return "Waiting for a ledger…";
+    case "stuck":
+      return "Still waiting for a ledger…";
     case "confirmed":
       return "Transaction confirmed.";
+    case "confirmed-undecoded":
+      return "Transaction confirmed. Refresh your balance.";
     case "failed":
       return userMessage(phase.error);
     case "expired":
@@ -257,13 +266,14 @@ export function BuyTicket({ onChainMarketId, side, amountInputRef }: BuyTicketPr
   const isInsufficientXlm = !!(reserve.data?.funded && fees && fees.totalFee > reserve.data.spendable);
   const xlmDeficit = reserve.data?.funded && fees && fees.totalFee > reserve.data.spendable ? fees.totalFee - reserve.data.spendable : 0n;
 
+  const [legacyTrade, setLegacyTrade] = useState<BuyParams | null>(null);
   const closeReview = useCallback((approved: boolean) => {
     setReviewModel(null);
     reviewResolver.current?.(approved);
     reviewResolver.current = null;
   }, []);
   const review = useCallback(async (_prepared: unknown, model: ReviewModel, changedFrom?: ReviewModel, force = false) => {
-    if (!force && shouldSkipTxReview()) return true;
+    if (!force && model.fn !== "buy" && shouldSkipTxReview()) return true;
     setReviewModel({ model, changedFrom });
     return new Promise<boolean>(resolve => {
       reviewResolver.current = resolve;
@@ -288,7 +298,7 @@ export function BuyTicket({ onChainMarketId, side, amountInputRef }: BuyTicketPr
     if (issuerBlockedOnMainnet) {
       setBuyResult({
         kind: "error",
-        message: issuerVerification.data
+        message: issuerVerification.data && issuerVerification.data.status !== "verified"
           ? `Trading disabled on mainnet: ${issuerVerification.data.detail}`
           : "Trading disabled on mainnet until the USDC issuer is verified via stellar.toml.",
       });
@@ -368,23 +378,30 @@ export function BuyTicket({ onChainMarketId, side, amountInputRef }: BuyTicketPr
       setBuyResult({ kind: "pending", message: "Refreshing the price before you trade…" });
       await chain.refetch();
     }
+    await submitBuy({
+      marketId: onChainMarketId,
+      outcome: side,
+      collateralIn: spendRaw ?? 0n,
+      review,
+      slippageBps,
+      timing: settings.timing.mode,
+    });
+  };
+
+  async function submitBuy(params: BuyParams) {
     setBuyResult(null);
     try {
-      const result = await buy.mutateAsync({
-        marketId: onChainMarketId,
-        outcome: side,
-        collateralIn: spendRaw ?? 0n,
-        review,
-        slippageBps,
-        timing: settings.timing.mode,
-        prepared: prepareBuy.data,
-      });
+      const result = await buy.mutateAsync(params);
       setBuyResult({
         kind: "success",
-        message: `Bought ${fmt.usdc(result.sharesOut, { maxDecimals: 2 })} ${side.toUpperCase()} shares.`,
+        message: `Bought ${fmt.usdc(result.sharesOut, { maxDecimals: 2 })} ${params.outcome.toUpperCase()} shares.`,
         txHash: result.txHash,
       });
     } catch (err) {
+      if (describeError(err).code === "TradeShapeUnknown") {
+        setLegacyTrade(params);
+        return;
+      }
       const mapped = mapErrorToField(err, {
         SlippageExceeded: "slippage",
         InsufficientBalance: "amount",
@@ -401,7 +418,7 @@ export function BuyTicket({ onChainMarketId, side, amountInputRef }: BuyTicketPr
         message: userMessage(err),
       });
     }
-  };
+  }
 
   const handleEnableUsdc = async () => {
     setBuyResult({ kind: "pending", message: "Checking XLM reserve, then opening your wallet…" });
@@ -427,7 +444,7 @@ export function BuyTicket({ onChainMarketId, side, amountInputRef }: BuyTicketPr
     if (issuerBlockedOnMainnet) {
       setBuyResult({
         kind: "error",
-        message: issuerVerification.data
+        message: issuerVerification.data && issuerVerification.data.status !== "verified"
           ? `Trading disabled on mainnet: ${issuerVerification.data.detail}`
           : "Trading disabled on mainnet until the USDC issuer is verified via stellar.toml.",
       });
@@ -471,6 +488,20 @@ export function BuyTicket({ onChainMarketId, side, amountInputRef }: BuyTicketPr
         labels={{ amount: "Amount", slippage: "Slippage" }}
         summaryRef={form.summaryRef}
       />
+      <Dialog open={legacyTrade !== null} onOpenChange={(open) => { if (!open) setLegacyTrade(null); }}>
+        <DialogContent>
+          <DialogTitle>{t("trade.common.protectionsUnverified")}</DialogTitle>
+          <DialogDescription>{t("trade.common.legacyWarning")}</DialogDescription>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="min-h-10 rounded border border-outline-variant px-3" onClick={() => setLegacyTrade(null)}>{t("trade.common.cancel")}</button>
+            <button type="button" className="min-h-10 rounded bg-primary px-3 text-primary-foreground" onClick={() => {
+              const trade = legacyTrade;
+              setLegacyTrade(null);
+              if (trade) void submitBuy({ ...trade, allowLegacyFallback: true });
+            }}>{t("trade.common.continueToReview")}</button>
+          </div>
+        </DialogContent>
+      </Dialog>
       <div className="flex items-center gap-3">
         <div className="inline-flex rounded border border-outline-variant p-0.5" role="group" aria-label="Buy amount unit">
           <button type="button" aria-pressed={buyMode === "usdc"} onClick={() => setBuyMode("usdc")} className={`px-2 py-1 text-[10px] rounded ${buyMode === "usdc" ? "bg-primary text-primary-foreground" : "text-on-surface-variant"}`}>USDC</button>

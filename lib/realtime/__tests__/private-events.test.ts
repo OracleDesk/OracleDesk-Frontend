@@ -186,7 +186,7 @@ describe("private realtime hint routing", () => {
     const confirmGate = new Promise<void>((r) => (releaseConfirm = r));
     const confirmCopy = vi.fn(async () => {
       await confirmGate;
-      return {};
+      return { kind: "executed" as const, record: {} as never };
     });
 
     // Fake checkTx that returns a matching copy-buy check

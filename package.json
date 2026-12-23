@@ -19,6 +19,7 @@
                     "fixtures:record":  "node scripts/record-fixtures.mjs",
                     "fixtures:check":  "node scripts/record-fixtures.mjs --check",
                     "test:api-contract":  "vitest run --config vitest.contract.config.mts",
+                    "check:backend-routes":  "node scripts/check-backend-routes.mjs",
                     "check:api-doc":  "node scripts/check-api-doc.mjs",
                     "check:api-errors":  "node scripts/extract-api-error-codes.mjs --check",
                     "check:env":  "node scripts/check-env-example.mjs",
