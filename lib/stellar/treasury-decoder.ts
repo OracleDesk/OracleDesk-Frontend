@@ -8,6 +8,9 @@ import {
 import { CONTRACTS, NETWORK_PASSPHRASE, isAdminAddress } from "./config";
 import { isExpiredByWallClock } from "./multisig";
 import { contractDisplay } from "./tx-decode";
+import { MAX_SANE_FEE_STROOPS } from "./fee-policy";
+
+export { MAX_SANE_FEE_STROOPS };
 
 export type TreasuryOpKind =
   | "treasury.set_paused"
@@ -74,9 +77,6 @@ export interface VerificationResult {
   reason?: string;
   decoded?: DecodedTreasuryOp;
 }
-
-/** Maximum acceptable fee for a treasury admin transaction (1 XLM = 10,000,000 stroops). */
-export const MAX_SANE_FEE_STROOPS = 10_000_000n;
 
 /**
  * Expected contract address for each treasury operation kind from app configuration.

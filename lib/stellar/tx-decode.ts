@@ -2,6 +2,9 @@ import { Address, scValToNative, xdr } from "@stellar/stellar-sdk";
 import type { AssembledTransaction, Spec } from "@stellar/stellar-sdk/contract";
 import { CONTRACTS, NETWORK_LABEL } from "./config";
 import { formatAmount, formatUsdc, getActiveCollateralUnit, shortAddress, type AmountUnit } from "./units";
+import type { InvocationNode } from "./authorization";
+import type { InclusionFeeChoice } from "./inclusion-fee";
+import type { FeeAssessment } from "./fee-policy";
 
 export interface ReviewField {
   label: string;
@@ -23,9 +26,34 @@ export interface ReviewModel {
   fn: string;
   args: ReviewField[];
   hash: string;
+  inclusionFee?: InclusionFeeChoice;
+  feeAssessment?: FeeAssessment;
+  authorizations?: string[];
 }
 
 export type DerivedFields = Record<string, { value: bigint; from: string }>;
+
+export function describeInvocationNode(node: InvocationNode): string {
+  if (node.kind === "create") return "Create contract";
+  const contract = contractDisplay(node.contract);
+  if (node.fn === "transfer" && node.args.length >= 3) {
+    let amount: bigint | null = null;
+    let from = "";
+    let to = "";
+    try {
+      amount = BigInt(scValToNative(node.args[2]));
+      from = String(scValToNative(node.args[0]));
+      to = String(scValToNative(node.args[1]));
+    } catch {
+      amount = null;
+    }
+    if (amount !== null) {
+      return `Transfer ${formatUsdc(amount, { maxDecimals: 2, grouping: true })} USDC from ${shortAddress(from)} to ${contract}`;
+    }
+  }
+  return `${contract}.${node.fn}`;
+}
+
 
 const ARG_LABELS: Record<string, string> = {
   trader: "Source account",
